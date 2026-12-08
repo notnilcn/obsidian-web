@@ -189,3 +189,41 @@ test('findByDevicePath() prefers folder-backed entries over non-folder entries',
   assert.equal(found.id, folderEntry.id);
   assert.equal(found.storage, 'folder');
 });
+
+// ── onedriveUrl, onedriveKey, setOneDriveMeta, findByOneDrive ───────────────
+
+test('create() persists optional onedriveUrl/onedriveKey and omits them when absent', () => {
+  const registry = freshRegistry();
+  const plain = registry.create('Plain');
+  assert.equal('onedriveUrl' in plain, false);
+  assert.equal('onedriveKey' in plain, false);
+
+  const odVault = registry.create('Study Notes', {
+    type: 'onedrive',
+    storage: 'opfs',
+    onedriveUrl: 'https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    onedriveKey: 'drive-1:item-1',
+  });
+  assert.equal(odVault.type, 'onedrive');
+  assert.equal(odVault.storage, 'opfs');
+  assert.equal(odVault.onedriveUrl, 'https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123');
+  assert.equal(odVault.onedriveKey, 'drive-1:item-1');
+  assert.equal(registry.get(odVault.id).onedriveKey, 'drive-1:item-1');
+  assert.equal(registry.list().find((e) => e.id === odVault.id).onedriveUrl, odVault.onedriveUrl);
+});
+
+test('setOneDriveMeta() and findByOneDrive() match share URLs and folder keys cleanly', () => {
+  const registry = freshRegistry();
+  assert.equal(registry.setOneDriveMeta('missing', { url: 'https://1drv.ms/f/c/0123/Abc' }), false);
+
+  const v = registry.create('OneDrive Vault', { type: 'onedrive' });
+  assert.equal(registry.setOneDriveMeta(v.id, {
+    url: 'https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    key: 'drive-1:item-1',
+  }), true);
+
+  assert.equal(registry.findByOneDrive('1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123').id, v.id);
+  assert.equal(registry.findByOneDrive('https:/1DRV.MS/f/c/0123456789abcdef/FakeShareId?e=AbC123').id, v.id);
+  assert.equal(registry.findByOneDrive('drive-1:item-1').id, v.id);
+  assert.equal(registry.findByOneDrive('drive-1:other-item'), null);
+});

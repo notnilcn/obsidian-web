@@ -218,6 +218,8 @@ test('build-assets.sh: public output contains every boot asset in MOBILE_SCRIPTS
     '/obsidian-mobile/native-bridge.js',
     '/obsidian-mobile/app.css',
     '/worker.js',
+    '/client-mobile/storage/onedrive-vault.js',
+    '/client-mobile/storage/site-reset.js',
   ];
 
   for (const asset of requiredAssets) {
@@ -225,6 +227,10 @@ test('build-assets.sh: public output contains every boot asset in MOBILE_SCRIPTS
     expect(fs.existsSync(filePath)).toBe(true);
     expect(fs.statSync(filePath).size).toBeGreaterThan(0);
   }
+
+  const builtHtml = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  expect(builtHtml).toContain('src="/client-mobile/storage/onedrive-vault.js');
+  expect(builtHtml).toContain('src="/client-mobile/storage/site-reset.js');
 }, 120000);
 
 test('build-assets.sh: packages all 6 bundled community plugins with bit-exact .wasm binaries and zero data.json/.gitignore', () => {

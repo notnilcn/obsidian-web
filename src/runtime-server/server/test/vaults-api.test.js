@@ -357,6 +357,44 @@ test('github/:owner/:repo route serves the mobile shell, bare and with a note pa
   for (const route of [
     '/github/notnilcn/ggdd',
     '/github/notnilcn/ggdd/Game%20Design%20Docs/01%20Executive%20Summary',
+    '/github/refresh/notnilcn/ggdd',
+    '/github/refresh-all/notnilcn/ggdd/Game%20Design%20Docs/01%20Executive%20Summary',
+    '/github/reset/notnilcn/ggdd?ref=master',
+    '/github/notnilcn/ggdd?refresh=1',
+  ]) {
+    const response = await fetch(server.baseUrl + route, { redirect: 'manual' });
+    assert.equal(response.status, 200, `route should serve the shell: ${route}`);
+    assert.match(await response.text(), /shell/);
+  }
+});
+
+test('onedrive/* route serves the mobile shell for public OneDrive share deep links', async (t) => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'obsidian-web-'));
+  t.after(() => fsp.rm(tmp, { recursive: true, force: true }));
+
+  const clientMobilePath = path.join(tmp, 'client-mobile');
+  await fsp.mkdir(clientMobilePath);
+  await fsp.writeFile(path.join(clientMobilePath, 'index.html'), '<html><body>shell</body></html>');
+
+  const server = await startTestServer({
+    clientMobilePath,
+    obsidianPath: path.join(tmp, 'obsidian'),
+    registryPath: path.join(tmp, 'vaults.json'),
+    vaultPath: tmp,
+  });
+  t.after(server.close);
+
+  for (const route of [
+    '/onedrive',
+    '/onedrive/',
+    '/onedrive?url=https%3A%2F%2F1drv.ms%2Ff%2Fc%2F0123456789abcdef%2FFakeShareId%3Fe%3DAbC123',
+    '/onedrive/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    '/onedrive/https:/1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    '/onedrive/1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    '/onedrive/https%3A%2F%2F1drv.ms%2Ff%2Fc%2F0123456789abcdef%2FFakeShareId%3Fe%3DAbC123',
+    '/onedrive/refresh/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    '/onedrive/refresh-all/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+    '/onedrive/reset/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
   ]) {
     const response = await fetch(server.baseUrl + route, { redirect: 'manual' });
     assert.equal(response.status, 200, `route should serve the shell: ${route}`);

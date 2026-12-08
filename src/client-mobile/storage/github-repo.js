@@ -173,34 +173,112 @@
    * parseRepoRef's shorthand above); absent, the caller resolves the repo's
    * own default branch.
    */
+  function parseRefreshModeFromParams(params) {
+    var mode = null;
+    if (!params || typeof params.forEach !== 'function') return mode;
+    params.forEach(function (val, key) {
+      var k = String(key || '').toLowerCase();
+      var v = String(val || '').trim().toLowerCase();
+      if (k === 'reset') {
+        if (v === '' || v === '1' || v === 'true' || v === 'yes' || v === 'all') {
+          mode = 'reset';
+        }
+      } else if (k === 'refresh') {
+        if (v === 'all' || v === 'reset') {
+          mode = 'reset';
+        } else if ((v === '' || v === '1' || v === 'true' || v === 'yes' || v === 'vault') && mode !== 'reset') {
+          mode = 'refresh';
+        }
+      }
+    });
+    return mode;
+  }
+
+  /**
+   * parseShareLink(pathname, search, hash) → {owner, repo, ref, note, refreshMode} | null
+   *
+   * Leading directive disambiguation:
+   *   Only treat a leading `refresh`, `refresh-all`, or `reset` segment as a
+   *   control directive when there are >= 3 path segments after `/github/`
+   *   (e.g. `/github/refresh/<owner>/<repo>[/<note>]`). A 2-segment path such as
+   *   `/github/refresh/my-repo` continues to resolve to GitHub user `refresh`.
+   */
   function parseShareLink(pathname, search, hash) {
-    var m = String(pathname || '').match(/^\/github\/([^/]+)\/([^/]+)(?:\/(.*))?$/);
-    if (!m) return null;
+    var trimmed = String(pathname || '').replace(/\/+$/, '');
+    if (trimmed.indexOf('/github/') !== 0) return null;
+    var rest = trimmed.slice('/github/'.length);
+    if (!rest) return null;
+
+    var parts = rest.split('/');
+    var pathMode = null;
+    if (parts.length >= 3) {
+      var head = String(parts[0] || '').toLowerCase();
+      if (head === 'refresh') {
+        pathMode = 'refresh';
+        parts = parts.slice(1);
+      } else if (head === 'refresh-all' || head === 'reset') {
+        pathMode = 'reset';
+        parts = parts.slice(1);
+      }
+    }
+    if (parts.length < 2) return null;
 
     var owner, repo;
     try {
-      owner = decodeURIComponent(m[1]);
-      repo = decodeURIComponent(m[2]).replace(/\.git$/i, '');
+      owner = decodeURIComponent(parts[0]);
+      repo = decodeURIComponent(parts[1]).replace(/\.git$/i, '');
     } catch (_) {
       return null;      // malformed %-escape — not a link we can act on
     }
     if (!NAME_RE.test(owner) || !NAME_RE.test(repo)) return null;
 
     var ref = null;
+    var queryMode = null;
+    var queryNote = '';
     try {
-      ref = new URLSearchParams(String(search || '')).get('ref') || null;
+      var params = new URLSearchParams(String(search || ''));
+      queryMode = parseRefreshModeFromParams(params);
+      ref = params.get('ref') || params.get('branch') || null;
+      queryNote = params.get('note') || '';
     } catch (_) { /* no URLSearchParams → fall through to the fragment */ }
     if (!ref && hash) {
       try { ref = decodeURIComponent(String(hash).replace(/^#/, '')) || null; }
       catch (_) { ref = null; }
     }
 
+    var note = parts.slice(2).join('/').replace(/\/+$/, '');
+    if (!note && queryNote) {
+      var noteSegs = String(queryNote).split('/');
+      var encodedSegs = [];
+      for (var n = 0; n < noteSegs.length; n++) {
+        if (noteSegs[n]) encodedSegs.push(encodeURIComponent(noteSegs[n]));
+      }
+      note = encodedSegs.join('/');
+    }
+
+    var refreshMode = (pathMode === 'reset' || queryMode === 'reset')
+      ? 'reset'
+      : (pathMode || queryMode || null);
+
     return {
       owner: owner,
       repo: repo,
       ref: ref,
-      note: (m[3] || '').replace(/\/+$/, ''),
+      note: note,
+      refreshMode: refreshMode,
     };
+  }
+
+  function buildShareUrl(link) {
+    if (!link) return null;
+    var owner = String(link.owner || '');
+    var repo = String(link.repo || '').replace(/\.git$/i, '');
+    if (!NAME_RE.test(owner) || !NAME_RE.test(repo)) return null;
+    var url = '/github/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo);
+    var cleanNote = String(link.note || '').replace(/^\/+|\/+$/g, '');
+    if (cleanNote) url += '/' + cleanNote;
+    if (link.ref) url += '?ref=' + encodeURIComponent(String(link.ref));
+    return url;
   }
 
   /**
@@ -317,6 +395,26 @@
     var local = state.local || {};
     var plan = { write: [], delete: [], conflict: [], unchanged: [] };
 
+    if (state && state.force) {
+      var deleteSeen = {};
+      Object.keys(remote).forEach(function (path) {
+        plan.write.push(path);
+      });
+      Object.keys(local).forEach(function (path) {
+        if (local[path] && !Object.prototype.hasOwnProperty.call(remote, path) && !deleteSeen[path]) {
+          deleteSeen[path] = true;
+          plan.delete.push(path);
+        }
+      });
+      Object.keys(synced).forEach(function (path) {
+        if (!Object.prototype.hasOwnProperty.call(remote, path) && local[path] !== null && !deleteSeen[path]) {
+          deleteSeen[path] = true;
+          plan.delete.push(path);
+        }
+      });
+      return plan;
+    }
+
     Object.keys(remote).forEach(function (path) {
       var r = remote[path];
       var l = local[path];
@@ -413,8 +511,16 @@
     return new Error('GitHub request failed (HTTP ' + res.status + ') for ' + what + '.');
   }
 
-  async function apiJson(path, token, what) {
-    var res = await fetch(API_BASE + path, { headers: apiHeaders(token) });
+  function getFetch(opts) {
+    return (opts && typeof opts.fetchImpl === 'function') ? opts.fetchImpl : fetch;
+  }
+
+  async function apiJson(path, opts, what) {
+    var o = (typeof opts === 'string') ? { token: opts } : (opts || {});
+    var doFetch = getFetch(o);
+    var init = { headers: apiHeaders(o.token || null) };
+    if (o.noCache) init.cache = 'no-store';
+    var res = await doFetch(API_BASE + path, init);
     if (!res.ok) throw describeHttpError(res, what);
     return res.json();
   }
@@ -425,8 +531,7 @@
    * input BEFORE a vault entry is created, and to learn the default branch.
    */
   async function resolveRepo(spec, opts) {
-    var token = (opts && opts.token) || null;
-    var meta = await apiJson('/repos/' + spec.owner + '/' + spec.repo, token,
+    var meta = await apiJson('/repos/' + spec.owner + '/' + spec.repo, opts,
       'Repository ' + spec.owner + '/' + spec.repo);
     return {
       owner: meta.owner && meta.owner.login ? meta.owner.login : spec.owner,
@@ -441,10 +546,9 @@
   // Branch/tag/sha → the commit sha it currently points at. Pinning bodies to
   // a commit (not the branch) is what makes a clone internally consistent.
   async function resolveCommit(spec, opts) {
-    var token = (opts && opts.token) || null;
     var c = await apiJson(
       '/repos/' + spec.owner + '/' + spec.repo + '/commits/' + encodeURIComponent(spec.ref),
-      token, 'Branch or commit "' + spec.ref + '"');
+      opts, 'Branch or commit "' + spec.ref + '"');
     if (!c || !c.sha) throw new Error('GitHub did not return a commit for "' + spec.ref + '".');
     return c.sha;
   }
@@ -467,10 +571,9 @@
    *     disagree.
    */
   async function listTree(spec, commit, opts) {
-    var token = (opts && opts.token) || null;
     var data = await apiJson(
       '/repos/' + spec.owner + '/' + spec.repo + '/git/trees/' + commit + '?recursive=1',
-      token, 'Tree for ' + spec.owner + '/' + spec.repo);
+      opts, 'Tree for ' + spec.owner + '/' + spec.repo);
     var blobs = {};
     var sizes = {};
     var all = [];
@@ -497,15 +600,18 @@
   // raw media type, the only route that reaches a private repository from a
   // browser (raw.githubusercontent.com ignores/rejects cross-origin auth).
   async function fetchBlob(spec, commit, path, sha, opts) {
-    var token = (opts && opts.token) || null;
+    var o = opts || {};
+    var token = o.token || null;
+    var doFetch = getFetch(o);
     var res;
     if (token) {
-      res = await fetch(API_BASE + '/repos/' + spec.owner + '/' + spec.repo + '/git/blobs/' + sha,
-        { headers: apiHeaders(token, 'application/vnd.github.raw') });
+      var init = { headers: apiHeaders(token, 'application/vnd.github.raw') };
+      if (o.noCache) init.cache = 'no-store';
+      res = await doFetch(API_BASE + '/repos/' + spec.owner + '/' + spec.repo + '/git/blobs/' + sha, init);
     } else {
       var url = RAW_BASE + '/' + spec.owner + '/' + spec.repo + '/' + commit + '/' +
         path.split('/').map(encodeURIComponent).join('/');
-      res = await fetch(url);
+      res = await doFetch(url, o.noCache ? { cache: 'no-store' } : undefined);
     }
     if (!res.ok) throw describeHttpError(res, 'File "' + path + '"');
     return new Uint8Array(await res.arrayBuffer());
@@ -517,9 +623,12 @@
   // link itself, which would put the wrong bytes under the right object id.
   // Metered against the API rate limit, hence the cap at the call site.
   async function fetchBlobBySha(spec, sha, opts) {
-    var token = (opts && opts.token) || null;
-    var res = await fetch(API_BASE + '/repos/' + spec.owner + '/' + spec.repo + '/git/blobs/' + sha,
-      { headers: apiHeaders(token, 'application/vnd.github.raw') });
+    var o = opts || {};
+    var token = o.token || null;
+    var doFetch = getFetch(o);
+    var init = { headers: apiHeaders(token, 'application/vnd.github.raw') };
+    if (o.noCache) init.cache = 'no-store';
+    var res = await doFetch(API_BASE + '/repos/' + spec.owner + '/' + spec.repo + '/git/blobs/' + sha, init);
     if (!res.ok) throw describeHttpError(res, 'Blob ' + sha);
     return new Uint8Array(await res.arrayBuffer());
   }
@@ -603,7 +712,8 @@
     if (!state) throw new Error('This vault has no GitHub repository configured.');
     var spec = { owner: state.owner, repo: state.repo, ref: state.ref };
     var token = opts.token || state.token || null;
-    var net = { token: token };
+    var force = !!opts.force;
+    var net = { token: token, fetchImpl: opts.fetchImpl, noCache: force };
     var progress = opts.onProgress || function () {};
 
     // `gitCommit` is the commit whose .git is COMPLETE on disk — deliberately
@@ -658,19 +768,53 @@
       } catch (_) { /* unreadable → fall through to the full scan */ }
     }
     if (!vaultIsEmpty) {
-      var interesting = Object.keys(remote).concat(
-        Object.keys(synced).filter(function (p) { return !Object.prototype.hasOwnProperty.call(remote, p); }));
-      await pool(interesting, async function (path) {
-        try {
-          var r = await store.readFile({ path: path });
-          local[path] = await gitBlobSha(base64ToBytes(r.data));
-        } catch (_) {
-          local[path] = null;      // absent
+      if (force) {
+        var existingSet = null;
+        if (!opts.git && typeof store.watchAndStatAll === 'function') {
+          try {
+            var snap = await store.watchAndStatAll();
+            existingSet = {};
+            var ch = (snap && snap.children) || [];
+            for (var c = 0; c < ch.length; c++) {
+              if (ch[c] && ch[c].type === 'file') existingSet[ch[c].name] = true;
+            }
+          } catch (_) {
+            existingSet = null;
+          }
         }
-      });
+        if (existingSet !== null) {
+          Object.keys(existingSet).forEach(function (ep) {
+            if (!Object.prototype.hasOwnProperty.call(remote, ep)) {
+              local[ep] = 'present';
+            }
+          });
+        }
+        var forceSynced = Object.keys(synced);
+        for (var fsIdx = 0; fsIdx < forceSynced.length; fsIdx++) {
+          var fsp = forceSynced[fsIdx];
+          if (!Object.prototype.hasOwnProperty.call(remote, fsp)) {
+            if (existingSet === null || existingSet[fsp]) {
+              local[fsp] = 'present';
+            } else {
+              local[fsp] = null;
+            }
+          }
+        }
+      } else {
+        var interesting = Object.keys(remote).concat(
+          Object.keys(synced).filter(function (p) { return !Object.prototype.hasOwnProperty.call(remote, p); }));
+        await pool(interesting, async function (path) {
+          try {
+            var r = await store.readFile({ path: path });
+            local[path] = await gitBlobSha(base64ToBytes(r.data));
+          } catch (_) {
+            local[path] = null;      // absent
+          }
+        });
+      }
     }
 
-    var plan = planSync({ remote: remote, synced: synced, local: local });
+    var plan = planSync({ remote: remote, synced: synced, local: local, force: force });
 
     var total = plan.write.length + plan.delete.length;
     var done = 0;
@@ -734,9 +878,17 @@
       progress({ phase: 'download', done: done, total: total, path: path });
     });
 
+    var deleted = 0;
     for (var d = 0; d < plan.delete.length; d++) {
-      try { await store.deleteFile({ path: plan.delete[d] }); }
-      catch (e) { console.warn('[ow-github] failed to delete ' + plan.delete[d], e); }
+      try {
+        await store.deleteFile({ path: plan.delete[d] });
+        deleted++;
+      } catch (e) {
+        var msg = (e && e.message) || '';
+        if ((e && e.code) !== 'ENOENT' && !/not found|no such/i.test(msg)) {
+          console.warn('[ow-github] failed to delete ' + plan.delete[d], e);
+        }
+      }
       done++;
       progress({ phase: 'download', done: done, total: total, path: plan.delete[d] });
     }
@@ -793,7 +945,7 @@
     return {
       commit: commit,
       written: plan.write.length - failures.length,
-      deleted: plan.delete.length,
+      deleted: deleted,
       unchanged: plan.unchanged.length,
       conflicts: plan.conflict,
       failures: failures,
@@ -889,7 +1041,7 @@
     // tree. See git-writer.js's header for why this response is enough.
     var commitJson = await apiJson(
       '/repos/' + ctx.spec.owner + '/' + ctx.spec.repo + '/git/commits/' + ctx.commit,
-      ctx.net.token, 'Commit ' + ctx.commit);
+      ctx.net, 'Commit ' + ctx.commit);
 
     return gitw.writeRepo(store, {
       owner: ctx.spec.owner,
@@ -907,6 +1059,7 @@
   var api = {
     parseRepoRef: parseRepoRef,
     parseShareLink: parseShareLink,
+    buildShareUrl: buildShareUrl,
     defaultRepoUrl: defaultRepoUrl,
     gitBlobSha: gitBlobSha,
     planSync: planSync,

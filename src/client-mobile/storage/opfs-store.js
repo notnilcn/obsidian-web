@@ -599,6 +599,13 @@
       async requestPermissions() { return { publicStorage: 'granted' }; },
       async requestPerms() { return { publicStorage: 'granted' }; },
       async choose() { return null; },
+
+      notifyChange(relPath) {
+        if (!changeCb || !relPath) return;
+        const norm = String(relPath).replace(/^\/+|\/+$/g, '');
+        if (!norm || VAULT_WALK_SKIP_AT_ROOT[norm.split('/')[0]]) return;
+        changeCb({ path: vaultId + '/' + norm });
+      },
     };
   }
 

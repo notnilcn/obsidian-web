@@ -18,7 +18,7 @@
 // SYSTEM_PLUGINS_SEED_DISABLED="obsidian-livesync" (LiveSync pre-installed
 // but disabled).
 
-import { handleProxy } from './proxy-worker.js';
+import { handleProxy, handleOneDriveProxy } from './proxy-worker.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -26,18 +26,23 @@ export default {
     if (url.pathname === '/api/proxy-request' && request.method === 'POST') {
       return handleProxy(request, ctx);
     }
-    // '/github/<owner>/<repo>[/<note>]' and '/on-this-device[/<path>]' join
-    // the SPA-fallback list: they are the shareable/linkable forms of a vault
-    // URL (boot.js clones the repo or prompts/reconnects to the local or UNC
-    // folder on arrival and hands off to /vault/<id>). This deployment is the
-    // one that makes that worth having — '/vault/<id>' pasted to someone else
-    // resolves to a vault id that only ever existed in the sender's browser.
+    if (url.pathname.startsWith('/api/onedrive/') && request.method === 'POST') {
+      return handleOneDriveProxy(request, ctx);
+    }
+    // '/github/<owner>/<repo>[/<note>]', '/on-this-device[/<path>]', and
+    // '/onedrive[/<shareUrl>]' join the SPA-fallback list: they are the
+    // shareable/linkable forms of a vault URL (boot.js clones or connects on
+    // arrival and hands off to /vault/<id>). This deployment is the one that
+    // makes that worth having — '/vault/<id>' pasted to someone else resolves
+    // to a vault id that only ever existed in the sender's browser.
     if (request.method === 'GET' &&
         (url.pathname === '/starter' ||
          url.pathname.startsWith('/vault/') ||
          url.pathname.startsWith('/github/') ||
          url.pathname === '/on-this-device' ||
-         url.pathname.startsWith('/on-this-device/'))) {
+         url.pathname.startsWith('/on-this-device/') ||
+         url.pathname === '/onedrive' ||
+         url.pathname.startsWith('/onedrive/'))) {
       // fetch את ה-root shell '/' (200) — לא '/index.html' (finding 2: html_handling
       // עלול להחזיר 307 מ-'/index.html' ל-'/' ולאבד את ה-deep-link). fetch של '/'
       // מחזיר את ה-shell כ-200; ה-URL בדפדפן נשאר /vault/<id> (זו לא הפניה, זה גוף),

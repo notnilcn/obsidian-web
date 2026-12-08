@@ -22,6 +22,10 @@ describe('Cloudflare Worker SPA fallback routing', () => {
       '/vault/abc123',
       '/vault/abc123/Docs/Welcome',
       '/github/owner/repo',
+      '/github/refresh/owner/repo',
+      '/github/refresh-all/owner/repo/Docs/Note',
+      '/github/reset/owner/repo?ref=main',
+      '/github/owner/repo?refresh=1',
       '/on-this-device',
       '/on-this-device/',
       '/on-this-device?path=%5C%5Cfileserver%5Cvaults%5Cteam-notes',
@@ -30,6 +34,17 @@ describe('Cloudflare Worker SPA fallback routing', () => {
       '/on-this-device//fileserver/vaults/team-notes',
       '/on-this-device/%5C%5Cfileserver%5Cvaults%5Cteam-notes',
       '/on-this-device/unc/fileserver/vaults/team-notes',
+      '/onedrive',
+      '/onedrive/',
+      '/onedrive?url=https%3A%2F%2F1drv.ms%2Ff%2Fc%2F0123456789abcdef%2FFakeShareId%3Fe%3DAbC123',
+      '/onedrive/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      '/onedrive/https:/1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      '/onedrive/1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      '/onedrive/https%3A%2F%2F1drv.ms%2Ff%2Fc%2F0123456789abcdef%2FFakeShareId%3Fe%3DAbC123',
+      '/onedrive/refresh/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      '/onedrive/refresh-all/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      '/onedrive/reset/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      '/onedrive/https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123&refresh',
     ];
 
     for (const route of routes) {
@@ -44,8 +59,10 @@ describe('Cloudflare Worker SPA fallback routing', () => {
   test('passes through non-SPA routes and non-GET methods unchanged', async () => {
     const passthrough = [
       { method: 'GET', path: '/on-this-device-other' },
+      { method: 'GET', path: '/onedrive-other' },
       { method: 'GET', path: '/client-mobile/boot.js' },
       { method: 'POST', path: '/on-this-device/C:/vault' },
+      { method: 'POST', path: '/onedrive/https://1drv.ms/f/c/0123/Abc' },
     ];
 
     for (const item of passthrough) {

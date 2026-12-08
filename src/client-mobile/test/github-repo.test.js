@@ -92,7 +92,7 @@ test('parseRepoRef returns null for input that is not a repository', () => {
 
 test('parseShareLink reads owner and repo from the route', () => {
   assert.deepEqual(gh.parseShareLink('/github/notnilcn/ggdd', '', ''),
-    { owner: 'notnilcn', repo: 'ggdd', ref: null, note: '' });
+    { owner: 'notnilcn', repo: 'ggdd', ref: null, note: '', refreshMode: null });
 });
 
 test('parseShareLink keeps the note path percent-encoded, slashes and all', () => {
@@ -103,6 +103,7 @@ test('parseShareLink keeps the note path percent-encoded, slashes and all', () =
       repo: 'ggdd',
       ref: null,
       note: 'Game%20Design%20Docs/01%20Executive%20Summary',
+      refreshMode: null,
     });
 });
 
@@ -138,6 +139,70 @@ test('parseShareLink rejects an owner or repo that GitHub could not have issued'
   // as a confusing 404 two network calls later.
   assert.equal(gh.parseShareLink('/github/own%20er/repo', '', ''), null);
   assert.equal(gh.parseShareLink('/github/owner/re%20po', '', ''), null);
+});
+
+test('parseShareLink handles refresh and refresh-all/reset path and query modes, disambiguates 2-segment owners, and supports ?note=/branch=', () => {
+  // Leading path directives (>= 3 path segments)
+  assert.deepEqual(
+    gh.parseShareLink('/github/refresh/notnilcn/ggdd', '', ''),
+    { owner: 'notnilcn', repo: 'ggdd', ref: null, note: '', refreshMode: 'refresh' },
+  );
+  assert.deepEqual(
+    gh.parseShareLink('/github/refresh/notnilcn/ggdd/Docs/My%20Note', '?branch=dev', ''),
+    { owner: 'notnilcn', repo: 'ggdd', ref: 'dev', note: 'Docs/My%20Note', refreshMode: 'refresh' },
+  );
+  assert.deepEqual(
+    gh.parseShareLink('/github/refresh-all/notnilcn/ggdd/Welcome', '?ref=main', ''),
+    { owner: 'notnilcn', repo: 'ggdd', ref: 'main', note: 'Welcome', refreshMode: 'reset' },
+  );
+  assert.deepEqual(
+    gh.parseShareLink('/github/reset/notnilcn/ggdd', '?note=Docs/Getting%20Started', '#v2'),
+    { owner: 'notnilcn', repo: 'ggdd', ref: 'v2', note: 'Docs/Getting%20Started', refreshMode: 'reset' },
+  );
+
+  // Query param directives
+  for (const q of ['?refresh', '?refresh=1', '?refresh=true']) {
+    const p = gh.parseShareLink('/github/notnilcn/ggdd/Intro', q, '');
+    assert.equal(p.refreshMode, 'refresh');
+    assert.equal(p.owner, 'notnilcn');
+    assert.equal(p.repo, 'ggdd');
+    assert.equal(p.note, 'Intro');
+  }
+  for (const q of ['?refresh=all', '?refresh=reset', '?reset', '?reset=1', '?reset=true']) {
+    const p = gh.parseShareLink('/github/notnilcn/ggdd', q + '&note=Folder/Page', '');
+    assert.equal(p.refreshMode, 'reset');
+    assert.equal(p.note, 'Folder/Page');
+  }
+  assert.equal(gh.parseShareLink('/github/notnilcn/ggdd', '?refresh=0&reset=false', '').refreshMode, null);
+
+  // Disambiguation: literal GitHub user named 'refresh' or 'reset' with 2 segments
+  assert.deepEqual(
+    gh.parseShareLink('/github/refresh/my-repo', '', ''),
+    { owner: 'refresh', repo: 'my-repo', ref: null, note: '', refreshMode: null },
+  );
+  assert.deepEqual(
+    gh.parseShareLink('/github/reset/my-repo', '', ''),
+    { owner: 'reset', repo: 'my-repo', ref: null, note: '', refreshMode: null },
+  );
+  assert.deepEqual(
+    gh.parseShareLink('/github/refresh/my-repo', '?refresh=1', ''),
+    { owner: 'refresh', repo: 'my-repo', ref: null, note: '', refreshMode: 'refresh' },
+  );
+});
+
+test('buildShareUrl strips refresh/reset directives and round-trips through parseShareLink', () => {
+  const parsed = gh.parseShareLink('/github/refresh/notnilcn/ggdd/Game%20Design%20Docs/Summary', '?ref=release/1.x', '');
+  const clean = gh.buildShareUrl(parsed);
+  assert.equal(clean, '/github/notnilcn/ggdd/Game%20Design%20Docs/Summary?ref=release%2F1.x');
+  const [p, s] = clean.split('?');
+  const reparsed = gh.parseShareLink(p, '?' + s, '');
+  assert.deepEqual(reparsed, {
+    owner: 'notnilcn',
+    repo: 'ggdd',
+    ref: 'release/1.x',
+    note: 'Game%20Design%20Docs/Summary',
+    refreshMode: null,
+  });
 });
 
 // ── defaultRepoUrl ─────────────────────────────────────────────────────────
@@ -381,4 +446,79 @@ test('getVaultState/setVaultState round-trip, and getVaultState rejects a half-w
 test('getVaultState always returns a blobs map, even when the stored entry has none', () => {
   localStorage.setItem('ow-github:v4', JSON.stringify({ owner: 'o', repo: 'r', ref: 'main' }));
   assert.deepEqual(gh.getVaultState('v4').blobs, {});
+});
+
+test('planSync({force:true}) overwrites all remote files and deletes extra local/synced files', () => {
+  const plan = gh.planSync({
+    force: true,
+    remote: { 'a.md': 'sha-a', '.obsidian/workspace.json': 'sha-ws' },
+    synced: { 'a.md': 'sha-a', 'gone.md': 'sha-gone' },
+    local: { 'a.md': 'sha-edited', '.obsidian/workspace.json': 'sha-live', 'gone.md': 'sha-gone-edited', 'extra.md': 'present' },
+  });
+  assert.deepEqual(plan.write.sort(), ['.obsidian/workspace.json', 'a.md']);
+  assert.deepEqual(plan.delete.sort(), ['extra.md', 'gone.md']);
+  assert.deepEqual(plan.conflict, []);
+  assert.deepEqual(plan.unchanged, []);
+});
+
+test('syncVault({force:true}) bypasses upToDate check, overwrites locally modified notes, and deletes stale files', async () => {
+  const files = new Map([
+    ['README.md', new TextEncoder().encode('# Stale Local Edit')],
+    ['stale.md', new TextEncoder().encode('stale')],
+    ['untracked.md', new TextEncoder().encode('untracked')],
+  ]);
+  const store = {
+    async readdir() {
+      return { files: Array.from(files.keys()).map((name) => ({ name, type: 'file', size: files.get(name).length })) };
+    },
+    async watchAndStatAll() {
+      return { children: Array.from(files.keys()).map((name) => ({ name, type: 'file', size: files.get(name).length, mtime: 1 })) };
+    },
+    async readFile({ path }) {
+      return { data: Buffer.from(files.get(path)).toString('base64') };
+    },
+    async writeFile({ path, data }) {
+      files.set(path, new Uint8Array(Buffer.from(data, 'base64')));
+      return { uri: '' };
+    },
+    async deleteFile({ path }) {
+      files.delete(path);
+      return {};
+    },
+  };
+
+  localStorage.setItem('ow-github:v-gh-force', JSON.stringify({
+    owner: 'o',
+    repo: 'r',
+    ref: 'main',
+    commit: 'commit-111',
+    blobs: { 'README.md': 'blob-1', 'stale.md': 'blob-stale' },
+  }));
+
+  const seenInit = [];
+  const fetchImpl = async (url, init) => {
+    seenInit.push({ url, init: init || {} });
+    if (url.endsWith('/commits/main')) {
+      return new Response(JSON.stringify({ sha: 'commit-111' }), { status: 200 });
+    }
+    if (url.includes('/git/trees/commit-111')) {
+      return new Response(JSON.stringify({
+        truncated: false,
+        tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: 'blob-1', size: 14 }],
+      }), { status: 200 });
+    }
+    if (url.endsWith('/README.md')) {
+      return new Response('# Fresh GitHub', { status: 200 });
+    }
+    throw new Error('Unexpected fetch URL: ' + url);
+  };
+
+  const res = await gh.syncVault(store, 'v-gh-force', { force: true, fetchImpl });
+  assert.equal(res.upToDate, false);
+  assert.equal(res.written, 1);
+  assert.equal(res.deleted, 2);
+  assert.equal(new TextDecoder().decode(files.get('README.md')), '# Fresh GitHub');
+  assert.equal(files.has('stale.md'), false);
+  assert.equal(files.has('untracked.md'), false);
+  assert.ok(seenInit.every((entry) => entry.init.cache === 'no-store'));
 });

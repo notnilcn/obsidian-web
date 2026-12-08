@@ -24,6 +24,7 @@ const createVaultsRouter = require('./api/vaults');
 const createBootstrapRouter = require('./api/bootstrap');
 const { warmUpBootstrapCache } = require('./api/bootstrap');
 const createProxyRouter = require('./api/proxy');
+const { createOneDriveRouter } = require('./api/onedrive');
 const createSystemPluginFilesRouter = require('./api/system-plugin-files');
 const createBundledPluginsRouter = require('./api/bundled-plugins');
 const attachWatchServer = require('./api/watch');
@@ -128,6 +129,7 @@ function createApp(appConfig = {}) {
     '/vault/:id', '/vault/:id/*',
     '/github/:owner/:repo', '/github/:owner/:repo/*',
     '/on-this-device', '/on-this-device/*',
+    '/onedrive', '/onedrive/*',
   ], (req, res) => {
     sendHtmlWithCacheBust(res, path.join(appConfig.clientMobilePath, 'index.html'));
   });
@@ -201,6 +203,7 @@ function createApp(appConfig = {}) {
   // API routes.
   app.use('/api/bootstrap', createBootstrapRouter(vaultRegistry, appConfig.vaultPath, appConfig.bootstrap));
   app.use('/api/proxy-request', createProxyRouter());
+  app.use('/api/onedrive', createOneDriveRouter());
   app.use('/api/vaults', createVaultsRouter(vaultRegistry));
   app.use('/api/fs', createFsRouter(vaultRegistry, appConfig.vaultPath));
   app.use('/api/electron', createElectronRouter(vaultRegistry, appConfig.vaultPath));

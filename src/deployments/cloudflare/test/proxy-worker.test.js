@@ -14,6 +14,8 @@ import { expect, test, describe, beforeEach } from 'bun:test';
 import {
   handleProxy, isAllowed, isCacheableHost, bytesToB64, b64ToBytes,
   __resetRateLimit, __setRateLimitMaxEntriesForTest, __getRateLimitMapSizeForTest,
+  handleOneDriveProxy, isAllowedOneDriveShareUrl, isAllowedOneDriveApiUrl,
+  isAllowedOneDriveDownloadUrl, encodeOneDriveShareUrl, __resetBadgerTokenForTest,
 } from '../proxy-worker.js';
 
 // ── caches.default mock (DoD#4) ──────────────────────────────────────────────
@@ -76,6 +78,7 @@ function postRequestFromIp(ip, body) {
 // test's requests-from-a-known-IP could bleed into a later one.
 beforeEach(() => {
   __resetRateLimit();
+  __resetBadgerTokenForTest();
 });
 
 // ── DoD#7 — isAllowed unit ──────────────────────────────────────────────────
@@ -501,5 +504,193 @@ describe('rate limiting (§3.3)', () => {
     } finally {
       __setRateLimitMaxEntriesForTest(10000);
     }
+  });
+});
+
+// ── OneDrive public share proxy (/api/onedrive/*) ───────────────────────────
+
+function postOneDrive(route, body, ip) {
+  const headers = ip ? { 'CF-Connecting-IP': ip } : {};
+  return new Request('https://worker.example' + route, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
+describe('OneDrive allow-lists and shareToken encoding', () => {
+  test('isAllowedOneDriveShareUrl permits genuine OneDrive share hosts and rejects spoofs/internal hosts', () => {
+    expect(isAllowedOneDriveShareUrl('https://1drv.ms/f/c/0123/Abc?e=123')).toBe(true);
+    expect(isAllowedOneDriveShareUrl('https://onedrive.live.com/?id=123')).toBe(true);
+    expect(isAllowedOneDriveShareUrl('https://sub.onedrive.live.com/x')).toBe(true);
+    expect(isAllowedOneDriveShareUrl('https://www.onedrive.com/x')).toBe(true);
+
+    expect(isAllowedOneDriveShareUrl('http://1drv.ms/f/c/0123/Abc')).toBe(false);
+    expect(isAllowedOneDriveShareUrl('https://1drv.ms.evil.com/x')).toBe(false);
+    expect(isAllowedOneDriveShareUrl('https://user:pass@1drv.ms/x')).toBe(false);
+    expect(isAllowedOneDriveShareUrl('https://1drv.ms:8443/x')).toBe(false);
+    expect(isAllowedOneDriveShareUrl('https://169.254.169.254/latest/meta-data/')).toBe(false);
+    expect(isAllowedOneDriveShareUrl('https://localhost/x')).toBe(false);
+  });
+
+  test('isAllowedOneDriveApiUrl and isAllowedOneDriveDownloadUrl guard against SSRF and traversal', () => {
+    expect(isAllowedOneDriveApiUrl('https://my.microsoftpersonalcontent.com/personal/abc/_api/v2.0/shares/u!123/driveItem')).toBe(true);
+    expect(isAllowedOneDriveApiUrl('https://api.onedrive.com/v1.0/shares/u!123/driveItem')).toBe(true);
+    expect(isAllowedOneDriveApiUrl('https://my.microsoftpersonalcontent.com/_api/v2.0/../admin')).toBe(false);
+    expect(isAllowedOneDriveApiUrl('https://my.microsoftpersonalcontent.com/other/path')).toBe(false);
+    expect(isAllowedOneDriveApiUrl('https://evil.com/_api/v2.0/x')).toBe(false);
+
+    expect(isAllowedOneDriveDownloadUrl('https://my.microsoftpersonalcontent.com/personal/abc/_layouts/15/download.aspx?tempauth=1')).toBe(true);
+    expect(isAllowedOneDriveDownloadUrl('https://public.dm.files.1drv.com/y4m123')).toBe(true);
+    expect(isAllowedOneDriveDownloadUrl('https://evil.com/file.bin')).toBe(false);
+    expect(isAllowedOneDriveDownloadUrl('http://127.0.0.1/file.bin')).toBe(false);
+  });
+
+  test('encodeOneDriveShareUrl uses RFC 4648 base64url with u! prefix', () => {
+    const tok = encodeOneDriveShareUrl('https://1drv.ms/f/c/0123/Abc?e=123');
+    expect(tok.startsWith('u!')).toBe(true);
+    expect(tok).not.toContain('+');
+    expect(tok).not.toContain('/');
+    expect(tok).not.toContain('=');
+  });
+});
+
+describe('handleOneDriveProxy — SSRF guards & mocked OneDrive API flow', () => {
+  test('rejects disallowed hosts on resolve, list, and download with 403', async () => {
+    const r1 = await handleOneDriveProxy(postOneDrive('/api/onedrive/resolve', { url: 'https://evil.com/share' }), makeCtx());
+    expect(r1.status).toBe(403);
+
+    const r2 = await handleOneDriveProxy(postOneDrive('/api/onedrive/list', {
+      apiBase: 'http://169.254.169.254/_api/v2.0',
+      driveId: 'd1',
+      itemId: 'i1',
+    }), makeCtx());
+    expect(r2.status).toBe(403);
+
+    const r3 = await handleOneDriveProxy(postOneDrive('/api/onedrive/list', {
+      nextLink: 'https://localhost:9000/_api/v2.0/next',
+    }), makeCtx());
+    expect(r3.status).toBe(403);
+
+    const r4 = await handleOneDriveProxy(postOneDrive('/api/onedrive/download', {
+      url: 'https://evil.com/payload.bin',
+    }), makeCtx());
+    expect(r4.status).toBe(403);
+  });
+
+  test('blocks disallowed redirect target in download and resolve with 502', async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('download.aspx')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://169.254.169.254/latest/meta-data/' },
+        });
+      }
+      throw new Error('unexpected url: ' + url);
+    };
+    try {
+      const res = await handleOneDriveProxy(postOneDrive('/api/onedrive/download', {
+        url: 'https://my.microsoftpersonalcontent.com/_layouts/15/download.aspx?tempauth=abc',
+      }), makeCtx());
+      expect(res.status).toBe(502);
+      const body = await res.json();
+      expect(body.error).toContain('redirect to disallowed host blocked');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test('resolves folder via Badger, lists children, refreshes 401 token, and streams binary downloads', async () => {
+    const realFetch = globalThis.fetch;
+    let badgerCount = 0;
+    const binBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s === 'https://api-badgerp.svc.ms/v1.0/token') {
+        badgerCount++;
+        return new Response(JSON.stringify({
+          authScheme: 'Badger',
+          token: 'tok-' + badgerCount,
+          expiryTimeUtc: new Date(Date.now() + 3600_000).toISOString(),
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (s.includes('/shares/') && s.endsWith('/driveItem')) {
+        return new Response(JSON.stringify({
+          '@odata.context': 'https://my.microsoftpersonalcontent.com/personal/abc/_api/v2.0/$metadata#items/$entity',
+          id: 'item-root',
+          name: 'Shared Vault',
+          size: 42,
+          folder: { childCount: 1 },
+          parentReference: { driveId: 'drive-abc' },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (s.includes('/drives/drive-abc/items/item-root/children')) {
+        return new Response(JSON.stringify({
+          value: [{
+            id: 'file-1',
+            name: 'doc.pdf',
+            size: binBytes.length,
+            eTag: 'etag-1',
+            parentReference: { driveId: 'drive-abc' },
+            '@content.downloadUrl': 'https://my.microsoftpersonalcontent.com/personal/abc/_layouts/15/download.aspx?tempauth=expired',
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (s.includes('tempauth=expired')) {
+        return new Response('expired', { status: 401 });
+      }
+      if (s.includes('/drives/drive-abc/items/file-1/content')) {
+        return new Response(binBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf', 'Content-Length': String(binBytes.length) },
+        });
+      }
+      throw new Error('unexpected fetch: ' + s);
+    };
+
+    try {
+      const rResolve = await handleOneDriveProxy(postOneDrive('/api/onedrive/resolve', {
+        url: 'https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      }), makeCtx());
+      expect(rResolve.status).toBe(200);
+      const resolved = await rResolve.json();
+      expect(resolved.name).toBe('Shared Vault');
+      expect(resolved.apiBase).toBe('https://my.microsoftpersonalcontent.com/personal/abc/_api/v2.0');
+
+      const rList = await handleOneDriveProxy(postOneDrive('/api/onedrive/list', {
+        apiBase: resolved.apiBase,
+        driveId: resolved.driveId,
+        itemId: resolved.id,
+        mode: resolved.mode,
+      }), makeCtx());
+      expect(rList.status).toBe(200);
+      const listed = await rList.json();
+      expect(listed.items.length).toBe(1);
+      expect(listed.items[0].name).toBe('doc.pdf');
+
+      const rDl = await handleOneDriveProxy(postOneDrive('/api/onedrive/download', {
+        url: listed.items[0].downloadUrl,
+        apiBase: resolved.apiBase,
+        driveId: resolved.driveId,
+        itemId: listed.items[0].id,
+        mode: resolved.mode,
+      }), makeCtx());
+      expect(rDl.status).toBe(200);
+      const gotBytes = new Uint8Array(await rDl.arrayBuffer());
+      expect(Array.from(gotBytes)).toEqual(Array.from(binBytes));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test('OneDrive proxy rate limit is isolated from /api/proxy-request 30/min limit', async () => {
+    for (let i = 0; i < 40; i++) {
+      const r = await handleOneDriveProxy(postOneDrive('/api/onedrive/resolve', { url: 'https://evil.com/x' }, '77.0.0.1'), makeCtx());
+      expect(r.status).toBe(403);
+    }
+    // /api/proxy-request bucket for same IP must still be empty / not 429
+    const rProxy = await handleProxy(postRequestFromIp('77.0.0.1', { url: 'https://evil.com/x' }), makeCtx());
+    expect(rProxy.status).toBe(403);
   });
 });

@@ -69,6 +69,14 @@ const MOBILE_SCRIPTS = [
   var __owDeviceLink = window.__owDeviceFolderLink
     ? window.__owDeviceFolderLink.parseDeviceFolderLink(__owPath, location.search)
     : null;
+  // '/onedrive/<shareUrl>' — public OneDrive folder -> OPFS vault route
+  // (see storage/onedrive-vault.js and openOneDriveShareLink below).
+  var __owIsOneDriveRoute = window.__owOneDriveVault
+    ? window.__owOneDriveVault.isOneDriveRoute(__owPath)
+    : false;
+  var __owOneDriveLink = window.__owOneDriveVault
+    ? window.__owOneDriveVault.parseOneDriveLink(__owPath, location.search)
+    : null;
 
   // ── מסך-פתיחה נייטיב — helpers (opfs-ux) ───────────────────────────────────
   // הנייטיב (`.mobile-vault-chooser-screen`) שומר בחירת-vault תחת
@@ -167,6 +175,10 @@ const MOBILE_SCRIPTS = [
   } else if (__owIsDeviceRoute) {
     // ── /on-this-device[/<path>] — local & UNC folder vault route ───────────
     openDeviceFolderLink(__owDeviceLink);
+    return;   // async/UI from here — nothing else in this tick applies
+  } else if (__owIsOneDriveRoute) {
+    // ── /onedrive[/<shareUrl>] — public OneDrive folder -> OPFS vault ─────
+    openOneDriveShareLink(__owOneDriveLink);
     return;   // async/UI from here — nothing else in this tick applies
   } else if (!VAULT_ID) {
     var sel = localStorage.getItem('mobile-selected-vault');
@@ -1480,19 +1492,80 @@ const MOBILE_SCRIPTS = [
 
     if (!window.__owLocalVaults) { location.replace('/starter'); return; }
 
-    var existing = findExistingGithubVault(link, { anyRef: !link.ref });
-    if (existing) { location.replace(vaultUrl(existing, link.note)); return; }
+    if (link.refreshMode === 'reset') {
+      window.__owResetInProgress = true;
+      say('Clearing all site data and refreshing ' + slug + ' from GitHub…');
+      var cleanGhUrl = (window.__owGithubRepo && typeof window.__owGithubRepo.buildShareUrl === 'function')
+        ? window.__owGithubRepo.buildShareUrl(link)
+        : ('/github/' + encodeURIComponent(link.owner) + '/' + encodeURIComponent(link.repo) +
+           (link.note ? '/' + link.note : '') +
+           (link.ref ? '?ref=' + encodeURIComponent(link.ref) : ''));
+      var ghWipePromise = (window.__owSiteReset && typeof window.__owSiteReset.wipeAllSiteData === 'function')
+        ? window.__owSiteReset.wipeAllSiteData()
+        : Promise.resolve();
+      ghWipePromise.then(function () {
+        say('Reloading fresh vault from GitHub…');
+        location.replace(cleanGhUrl || '/starter');
+      });
+      return;
+    }
 
-    say('Looking up ' + slug + ' on GitHub…');
-    window.__owGithubRepo.resolveRepo(link, {})
-      .then(function (meta) {
+    var isForceRefresh = (link.refreshMode === 'refresh');
+    var existing = findExistingGithubVault(link, { anyRef: !link.ref });
+    if (existing && !isForceRefresh) { location.replace(vaultUrl(existing, link.note)); return; }
+
+    var existingState = existing && window.__owGithubRepo ? window.__owGithubRepo.getVaultState(existing) : null;
+    var existingToken = (existingState && existingState.token) || null;
+
+    say(isForceRefresh ? ('Refreshing ' + slug + ' from GitHub…') : ('Looking up ' + slug + ' on GitHub…'));
+    window.__owGithubRepo.resolveRepo(link, isForceRefresh ? { token: existingToken, noCache: true } : {})
+      .then(async function (meta) {
         // Second lookup, now against what GitHub actually resolved: a repo
         // that has been RENAMED still answers under its old name (GitHub
         // redirects), so a link written before the rename resolves to the new
         // name — which is the name the vault we already have is stored under.
         // Without this, that link would clone a duplicate every time.
-        var renamed = findExistingGithubVault(meta, { anyRef: !link.ref });
-        if (renamed) { location.replace(vaultUrl(renamed, link.note)); return; }
+        var targetId = existing || findExistingGithubVault(meta, { anyRef: !link.ref });
+        if (targetId && !isForceRefresh) { location.replace(vaultUrl(targetId, link.note)); return; }
+
+        if (isForceRefresh && targetId) {
+          var entry = window.__owLocalVaults.get(targetId);
+          var targetState = window.__owGithubRepo.getVaultState(targetId);
+          var targetToken = (targetState && targetState.token) || existingToken || null;
+          var targetRef = link.ref || (targetState && targetState.ref) || meta.ref;
+          if (!entry || entry.storage !== 'folder') {
+            say('Clearing cached GitHub files…');
+            if (window.__owSiteReset) {
+              await window.__owSiteReset.clearVaultOpfs(targetId);
+              await window.__owSiteReset.deleteVaultIndexedDbs(targetId);
+            }
+            if (meta.name && typeof window.__owLocalVaults.rename === 'function') {
+              window.__owLocalVaults.rename(targetId, meta.name);
+            }
+            window.__owGithubRepo.setVaultState(targetId, {
+              owner: meta.owner,
+              repo: meta.repo,
+              ref: targetRef,
+              commit: null,
+              gitCommit: null,
+              token: targetToken,
+              blobs: {},
+            });
+          } else {
+            window.__owGithubRepo.setVaultState(targetId, {
+              owner: meta.owner,
+              repo: meta.repo,
+              ref: targetRef,
+              commit: null,
+              gitCommit: (targetState && targetState.gitCommit) || null,
+              token: targetToken,
+              blobs: (targetState && targetState.blobs) || {},
+            });
+          }
+          try { sessionStorage.setItem('ow-force-refresh:' + targetId, '1'); } catch (_) {}
+          location.replace(vaultUrl(targetId, link.note));
+          return;
+        }
 
         say('Preparing ' + meta.owner + '/' + meta.repo + '…');
         var created = window.__owLocalVaults.create(meta.name, { type: 'github' });
@@ -1504,6 +1577,9 @@ const MOBILE_SCRIPTS = [
           token: null,
           blobs: {},
         });
+        if (isForceRefresh) {
+          try { sessionStorage.setItem('ow-force-refresh:' + created.id, '1'); } catch (_) {}
+        }
         // replace(), not href=: the /github/ URL must not stay in history
         // behind the vault, or Back would re-enter this route (and, on a
         // vault the visitor then deleted, clone it all over again).
@@ -1919,6 +1995,328 @@ const MOBILE_SCRIPTS = [
     showDeviceFolderPrompt(link, null);
   }
 
+  // ── OneDrive public share vaults (/onedrive/<shareUrl>) ─────────────────
+  // Note: openOneDriveShareLink runs from the top-level routing block before
+  // `return;`, so these helpers must NOT read top-level `var` declarations
+  // positioned below that block (e.g. `statusEl`).
+  var OW_ONEDRIVE_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" ' +
+    'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-cloud">' +
+    '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path></svg>';
+
+  function findExistingOneDriveVault(urlOrKey) {
+    if (!window.__owLocalVaults || !window.__owOneDriveVault || !urlOrKey) return null;
+    if (typeof window.__owLocalVaults.findByOneDrive === 'function') {
+      var direct = window.__owLocalVaults.findByOneDrive(urlOrKey);
+      if (direct) return direct;
+    }
+    var target = window.__owOneDriveVault.normalizeLookupKey(urlOrKey);
+    if (!target) return null;
+    var all = window.__owLocalVaults.list();
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].type !== 'onedrive') continue;
+      var st = window.__owOneDriveVault.getVaultState(all[i].id);
+      if (!st) continue;
+      if ((st.shareUrl && window.__owOneDriveVault.normalizeLookupKey(st.shareUrl) === target) ||
+          (st.folderKey && st.folderKey === target)) {
+        return all[i];
+      }
+    }
+    return null;
+  }
+
+  function createOneDriveVaultRecord(meta, normalizedShareUrl) {
+    var created = window.__owLocalVaults.create(meta.name || 'OneDrive Vault', {
+      type: 'onedrive',
+      storage: 'opfs',
+      onedriveUrl: normalizedShareUrl,
+      onedriveKey: meta.folderKey,
+    });
+    window.__owOneDriveVault.setVaultState(created.id, {
+      shareUrl: normalizedShareUrl,
+      folderKey: meta.folderKey,
+      name: meta.name || 'OneDrive Vault',
+      driveId: meta.driveId || '',
+      itemId: meta.id || '',
+      apiBase: meta.apiBase || '',
+      shareToken: meta.shareToken || '',
+      mode: meta.mode || 'spo-badger',
+      syncedAt: null,
+      complete: false,
+      files: {},
+    });
+    return created;
+  }
+
+  function openOneDriveDialog(opts) {
+    if (document.querySelector('.ow-onedrive-modal')) return;
+    opts = opts || {};
+    var note = opts.note || '';
+    var isRouteEntry = !!opts.isRouteEntry;
+
+    var container = document.createElement('div');
+    container.className = 'modal-container mod-dim ow-onedrive-modal';
+    container.setAttribute('data-ow-injected', 'onedrive-dialog');
+    container.style.zIndex = '100000';
+    container.innerHTML =
+      '<div class="modal-bg" style="opacity:0.85;"></div>' +
+      '<div class="modal" style="max-width:540px;">' +
+        '<div class="modal-close-button" data-ow-injected="onedrive-dialog"></div>' +
+        '<div class="modal-title">Open OneDrive folder</div>' +
+        '<div class="modal-content">' +
+          '<div class="setting-item">' +
+            '<div class="setting-item-info">' +
+              '<div class="setting-item-name">OneDrive share link</div>' +
+              '<div class="setting-item-description">' +
+                'Paste an &ldquo;Anyone with the link can view&rdquo; OneDrive folder URL ' +
+                '(<code>1drv.ms</code> or <code>onedrive.live.com</code>). Loads directly into ' +
+                'browser storage &mdash; no file picker or login required.' +
+              '</div>' +
+            '</div>' +
+            '<div class="setting-item-control" style="flex:1.4;">' +
+              '<input type="text" class="ow-od-url" spellcheck="false" style="width:100%;" ' +
+                'placeholder="https://1drv.ms/f/c/..."/>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ow-od-error" style="display:none;color:var(--text-error,#e05252);' +
+            'font-size:13px;margin:6px 0 12px;line-height:1.5;"></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px;">' +
+            (isRouteEntry ? '<button class="ow-od-starter" data-ow-injected="onedrive-dialog">Choose another vault</button>' : '') +
+            '<button class="ow-od-copy" data-ow-injected="onedrive-dialog">Copy shareable link</button>' +
+            '<button class="mod-cta ow-od-submit" data-ow-injected="onedrive-submit">Open</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(container);
+
+    var urlInput = container.querySelector('.ow-od-url');
+    var errEl = container.querySelector('.ow-od-error');
+    var copyBtn = container.querySelector('.ow-od-copy');
+    var submitBtn = container.querySelector('.ow-od-submit');
+    var starterBtn = container.querySelector('.ow-od-starter');
+
+    function close() {
+      if (isRouteEntry) {
+        location.href = '/starter';
+        return;
+      }
+      if (container.parentNode) container.parentNode.removeChild(container);
+    }
+    function fail(msg) {
+      errEl.textContent = msg;
+      errEl.style.display = '';
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Open';
+    }
+
+    if (opts.prefillUrl) urlInput.value = opts.prefillUrl;
+    if (opts.errorMsg) fail(opts.errorMsg);
+
+    container.querySelector('.modal-close-button').addEventListener('click', close);
+    container.querySelector('.modal-bg').addEventListener('click', close);
+    if (starterBtn) {
+      starterBtn.addEventListener('click', function () { location.href = '/starter'; });
+    }
+    container.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') close();
+      if (e.key === 'Enter' && e.target !== submitBtn && !submitBtn.disabled) {
+        e.preventDefault();
+        submit();
+      }
+    });
+
+    copyBtn.addEventListener('click', function () {
+      errEl.style.display = 'none';
+      var parsed = window.__owOneDriveVault && window.__owOneDriveVault.parseOneDriveUrl(urlInput.value);
+      if (!parsed) {
+        fail('Enter a valid OneDrive folder share URL first.');
+        return;
+      }
+      var relUrl = window.__owOneDriveVault.buildOneDriveShareUrl(parsed.shareUrl, note);
+      if (!relUrl) return;
+      var fullUrl = location.origin + relUrl;
+      owDeviceCopyText(fullUrl)
+        .then(function () {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(function () { copyBtn.textContent = 'Copy shareable link'; }, 2000);
+        })
+        .catch(function () {
+          fail('Could not copy automatically: ' + fullUrl);
+        });
+    });
+
+    function submit() {
+      errEl.style.display = 'none';
+      if (!window.__owOneDriveVault || !window.__owLocalVaults) {
+        fail('OneDrive support is not available.');
+        return;
+      }
+      var parsed = window.__owOneDriveVault.parseOneDriveUrl(urlInput.value);
+      if (!parsed) {
+        fail('That doesn\'t look like a valid OneDrive share URL (expected 1drv.ms or onedrive.live.com).');
+        return;
+      }
+
+      var encodedNote = (window.__owOneDriveVault && typeof window.__owOneDriveVault.encodeNotePath === 'function')
+        ? window.__owOneDriveVault.encodeNotePath(note)
+        : '';
+
+      var existing = findExistingOneDriveVault(parsed.normalizedUrl);
+      if (existing) {
+        navigateToVault(existing.id, encodedNote);
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Checking…';
+
+      window.__owOneDriveVault.resolveShare(parsed.shareUrl)
+        .then(function (meta) {
+          var existingByKey = findExistingOneDriveVault(meta.folderKey);
+          if (existingByKey) {
+            if (typeof window.__owLocalVaults.setOneDriveMeta === 'function') {
+              window.__owLocalVaults.setOneDriveMeta(existingByKey.id, {
+                url: parsed.normalizedUrl,
+                key: meta.folderKey,
+              });
+            }
+            navigateToVault(existingByKey.id, encodedNote);
+            return;
+          }
+          var created = createOneDriveVaultRecord(meta, parsed.normalizedUrl);
+          navigateToVault(created.id, encodedNote);
+        })
+        .catch(function (e) {
+          fail((e && e.message) || String(e));
+        });
+    }
+
+    submitBtn.addEventListener('click', submit);
+    urlInput.focus();
+  }
+
+  function openOneDriveShareLink(link) {
+    function say(text) {
+      var el = document.getElementById('ow-status');
+      if (el) el.textContent = text;
+    }
+
+    if (!window.__owLocalVaults || !window.__owOneDriveVault) {
+      location.replace('/starter');
+      return;
+    }
+
+    if (!link) {
+      owDeviceStopOverlaySpinner();
+      var hasAttempt = (__owPath !== '/onedrive' && __owPath !== '/onedrive/');
+      if (!hasAttempt && location.search) {
+        try { hasAttempt = !!(new URLSearchParams(location.search).get('url')); } catch (_) {}
+      }
+      openOneDriveDialog({
+        isRouteEntry: true,
+        errorMsg: hasAttempt
+          ? 'That OneDrive share link appears incomplete or invalid. Paste a public 1drv.ms or onedrive.live.com folder link below.'
+          : '',
+      });
+      return;
+    }
+
+    if (link.refreshMode === 'reset') {
+      window.__owResetInProgress = true;
+      say('Clearing all site data and refreshing from OneDrive…');
+      var cleanOdUrl = window.__owOneDriveVault.buildOneDriveShareUrl(link.shareUrl, link.note) || '/starter';
+      var odWipePromise = (window.__owSiteReset && typeof window.__owSiteReset.wipeAllSiteData === 'function')
+        ? window.__owSiteReset.wipeAllSiteData()
+        : Promise.resolve();
+      odWipePromise.then(function () {
+        say('Reloading fresh vault from OneDrive…');
+        location.replace(cleanOdUrl);
+      });
+      return;
+    }
+
+    var isForceRefresh = (link.refreshMode === 'refresh');
+    var existing = findExistingOneDriveVault(link.normalizedUrl);
+    if (existing && !isForceRefresh) {
+      location.replace(vaultUrl(existing.id, link.encodedNote));
+      return;
+    }
+
+    say(isForceRefresh ? 'Refreshing vault from OneDrive…' : 'Looking up OneDrive folder…');
+    window.__owOneDriveVault.resolveShare(link.shareUrl)
+      .then(async function (meta) {
+        var existingByKey = existing || findExistingOneDriveVault(meta.folderKey);
+        if (existingByKey && !isForceRefresh) {
+          if (typeof window.__owLocalVaults.setOneDriveMeta === 'function') {
+            window.__owLocalVaults.setOneDriveMeta(existingByKey.id, {
+              url: link.normalizedUrl,
+              key: meta.folderKey,
+            });
+          }
+          location.replace(vaultUrl(existingByKey.id, link.encodedNote));
+          return;
+        }
+        if (isForceRefresh && existingByKey) {
+          var targetId = existingByKey.id;
+          if (!existingByKey.storage || existingByKey.storage !== 'folder') {
+            say('Clearing cached OneDrive files…');
+            if (window.__owSiteReset) {
+              await window.__owSiteReset.clearVaultOpfs(targetId);
+              await window.__owSiteReset.deleteVaultIndexedDbs(targetId);
+            }
+          }
+          if (typeof window.__owLocalVaults.setOneDriveMeta === 'function') {
+            window.__owLocalVaults.setOneDriveMeta(targetId, {
+              url: link.normalizedUrl,
+              key: meta.folderKey,
+            });
+          }
+          if (meta.name && typeof window.__owLocalVaults.rename === 'function') {
+            window.__owLocalVaults.rename(targetId, meta.name);
+          }
+          window.__owOneDriveVault.setVaultState(targetId, {
+            shareUrl: link.normalizedUrl,
+            folderKey: meta.folderKey,
+            name: meta.name || existingByKey.name || 'OneDrive Vault',
+            driveId: meta.driveId || '',
+            itemId: meta.id || '',
+            apiBase: meta.apiBase || '',
+            shareToken: meta.shareToken || '',
+            mode: meta.mode || 'spo-badger',
+            syncedAt: null,
+            complete: false,
+            files: {},
+          });
+          try { sessionStorage.setItem('ow-force-refresh:' + targetId, '1'); } catch (_) {}
+          location.replace(vaultUrl(targetId, link.encodedNote));
+          return;
+        }
+        say('Preparing ' + meta.name + '…');
+        var created = createOneDriveVaultRecord(meta, link.normalizedUrl);
+        if (isForceRefresh) {
+          try { sessionStorage.setItem('ow-force-refresh:' + created.id, '1'); } catch (_) {}
+        }
+        location.replace(vaultUrl(created.id, link.encodedNote));
+      })
+      .catch(function (e) {
+        console.warn('[ow-onedrive] share link failed', e);
+        var overlay = document.getElementById('ow-loading');
+        if (overlay) overlay.classList.add('ow-failed');
+        var msg = (e && e.message) || String(e);
+        say('Could not open OneDrive folder: ' + msg);
+
+        var bar = document.createElement('div');
+        bar.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;justify-content:center;';
+        bar.appendChild(shareLinkButton('Try another OneDrive link', true, function () {
+          openOneDriveDialog({ prefillUrl: link.shareUrl, note: link.note, isRouteEntry: true });
+        }));
+        bar.appendChild(shareLinkButton('Choose another vault', false, function () {
+          location.href = '/starter';
+        }));
+        (overlay || document.body).appendChild(bar);
+      });
+  }
+
   // Mounts the entry points on whichever screen is showing. MutationObserver
   // for the same reason every other injection in this file uses one: the
   // onboarding controller detaches and re-renders a fresh screen on each
@@ -2001,6 +2399,62 @@ const MOBILE_SCRIPTS = [
     obs.observe(document.body, { childList: true, subtree: true });
   }
 
+  function installOneDriveVaultOption() {
+    if (!window.__owOneDriveVault || !window.__owLocalVaults) return;
+
+    function mountChooserRow() {
+      var actions = document.querySelector('.mobile-vault-chooser-screen.mod-main .mobile-vault-chooser-actions');
+      if (!actions || actions.querySelector('.ow-onedrive-action')) return;
+      var rows = [];
+      for (var i = 0; i < actions.children.length; i++) {
+        if (actions.children[i].classList.contains('mobile-vault-chooser-action')) rows.push(actions.children[i]);
+      }
+      if (!rows.length) return;
+      var anchor = actions.querySelector('.ow-github-action') || rows[rows.length - 1];
+
+      var row = document.createElement('div');
+      row.className = 'mobile-vault-chooser-action tappable ow-onedrive-action';
+      row.setAttribute('data-ow-injected', 'onedrive-open');
+      var icons = anchor.querySelectorAll('.mobile-vault-chooser-action-icon');
+      var chevron = icons.length > 1 ? icons[icons.length - 1].innerHTML : '';
+      row.innerHTML =
+        '<div class="mobile-vault-chooser-action-icon">' + OW_ONEDRIVE_ICON_SVG + '</div>' +
+        '<div class="mobile-vault-chooser-action-name">Open OneDrive folder</div>' +
+        '<div class="mobile-vault-chooser-action-icon">' + chevron + '</div>';
+      row.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openOneDriveDialog();
+      });
+      anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    }
+
+    function mountOnboardingButton() {
+      var screens = document.querySelectorAll('.mobile-onboarding .mobile-onboarding-screen');
+      for (var i = 0; i < screens.length; i++) {
+        var screen = screens[i];
+        if (!screen.querySelector('.language-dropdown')) continue;
+        var bar = screen.querySelector('.button-container');
+        if (!bar || bar.querySelector('.ow-onedrive-open-btn')) continue;
+        var btn = document.createElement('button');
+        btn.className = 'ow-onedrive-open-btn';
+        btn.setAttribute('data-ow-injected', 'onedrive-open');
+        btn.textContent = 'Open OneDrive folder';
+        btn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          openOneDriveDialog();
+        });
+        bar.appendChild(btn);
+      }
+    }
+
+    function mount() { mountChooserRow(); mountOnboardingButton(); }
+    mount();
+    var obs = new MutationObserver(mount);
+    obs.observe(document.body, { childList: true, subtree: true });
+  }
+
   // ── מסך-פתיחה נייטיב (no-vault) ─────────────────────────────────────────────
   // אין VAULT_ID תקף (לא ב-/vault/<id> path, forceStarter, או שה-entry redirect
   // למעלה כבר קבע שאין כספת-אחרונה — ראה למעלה). ה-shims כבר מותקנים (require/capacitor) — מזריקים
@@ -2015,6 +2469,7 @@ const MOBILE_SCRIPTS = [
     installExternalStorageGate();
     installVersionDisplay();
     installGithubVaultOption();
+    installOneDriveVaultOption();
     seedNativeVaultList()
       .catch(function (err) { console.warn('[obsidian-web] seedNativeVaultList failed:', err); })
       .then(function () {
@@ -2361,14 +2816,14 @@ const MOBILE_SCRIPTS = [
     return window.__owOpfsStore.makeStore(VAULT_ID, { getRoot: folderGetRoot() });
   }
 
-  function githubProgressText(p) {
-    if (p.phase === 'resolve') return 'Contacting GitHub…';
-    if (p.phase === 'tree') return 'Listing repository files…';
+  function githubProgressText(p, isRefresh) {
+    if (p.phase === 'resolve') return isRefresh ? 'Refreshing from GitHub…' : 'Contacting GitHub…';
+    if (p.phase === 'tree') return isRefresh ? 'Refreshing GitHub repository tree…' : 'Listing repository files…';
     if (p.phase === 'scan') return 'Checking local files…';
     if (p.phase === 'git-objects') return 'Building git history (' + p.done + '/' + p.total + ')';
     if (p.phase === 'git') return 'Writing .git…';
-    if (p.total) return 'Downloading from GitHub (' + p.done + '/' + p.total + ')';
-    return 'Downloading from GitHub…';
+    if (p.total) return (isRefresh ? 'Refreshing from GitHub (' : 'Downloading from GitHub (') + p.done + '/' + p.total + ')';
+    return isRefresh ? 'Refreshing from GitHub…' : 'Downloading from GitHub…';
   }
 
   // Human summary shared by the boot clone (console) and the Pull button
@@ -2528,6 +2983,221 @@ const MOBILE_SCRIPTS = [
     });
   }
 
+  function makeOneDriveStore() {
+    return window.__owOpfsStore.makeStore(VAULT_ID, { getRoot: folderGetRoot() });
+  }
+
+  function onedriveProgressText(p, isRefresh) {
+    if (!p) return isRefresh ? 'Refreshing vault from OneDrive…' : 'Syncing from OneDrive…';
+    if (p.phase === 'resolve') return isRefresh ? 'Refreshing vault from OneDrive…' : 'Connecting to OneDrive…';
+    if (p.phase === 'tree') {
+      if (isRefresh) {
+        return p.files ? ('Refreshing from OneDrive (' + p.files + ' files)…') : 'Refreshing from OneDrive…';
+      }
+      return p.files ? ('Listing OneDrive folder (' + p.files + ' files)…') : 'Listing OneDrive folder…';
+    }
+    if (p.phase === 'scan') return 'Checking browser storage…';
+    if (p.total) return (isRefresh ? 'Refreshing from OneDrive (' : 'Downloading from OneDrive (') + p.done + '/' + p.total + ')';
+    return isRefresh ? 'Refreshing from OneDrive…' : 'Downloading from OneDrive…';
+  }
+
+  function onedriveSyncSummary(r) {
+    var parts = [];
+    if (r.written) parts.push(r.written + ' synced');
+    if (r.deleted) parts.push(r.deleted + ' removed');
+    if (!parts.length) parts.push('up to date');
+    if (r.deferred && r.deferred.length) parts.push(r.deferred.length + ' queued in background');
+    if (r.conflicts && r.conflicts.length) parts.push(r.conflicts.length + ' kept (edited locally)');
+    if (r.failures && r.failures.length) parts.push(r.failures.length + ' failed');
+    if (r.skipped && r.skipped.length) parts.push(r.skipped.length + ' over 25MB skipped');
+    return 'OneDrive: ' + parts.join(', ');
+  }
+
+  function installOneDrivePullTrigger(pendingBg, resumeBg) {
+    if (VAULT_TYPE !== 'onedrive') return;
+    if (!window.__owOneDriveVault || !window.__owOpfsStore) return;
+
+    function setSpin(on) {
+      var btns = document.querySelectorAll('.ow-onedrive-sync-btn');
+      for (var i = 0; i < btns.length; i++) {
+        if (on) btns[i].classList.add('is-spinning');
+        else btns[i].classList.remove('is-spinning');
+      }
+    }
+
+    function updateBgPill(text) {
+      var pill = document.getElementById('ow-onedrive-bg-pill');
+      if (!pill) {
+        pill = document.createElement('div');
+        pill.id = 'ow-onedrive-bg-pill';
+        pill.setAttribute('data-ow-injected', 'onedrive-bg-pill');
+        pill.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9000;' +
+          'padding:6px 12px;border-radius:16px;font:12px -apple-system,BlinkMacSystemFont,sans-serif;' +
+          'background:var(--background-secondary,#262626);color:var(--text-normal,#eee);' +
+          'border:1px solid var(--background-modifier-border,rgba(255,255,255,0.12));' +
+          'box-shadow:0 2px 10px rgba(0,0,0,0.35);pointer-events:none;';
+        document.body.appendChild(pill);
+      }
+      pill.textContent = text;
+    }
+
+    function removeBgPill() {
+      var pill = document.getElementById('ow-onedrive-bg-pill');
+      if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
+    }
+
+    function makeLiveNotifyStore() {
+      var base = makeOneDriveStore();
+      var wrapped = Object.create(base);
+      wrapped.notifyChange = function (relPath) {
+        if (window.__owLocalFs && typeof window.__owLocalFs.notifyChange === 'function') {
+          window.__owLocalFs.notifyChange(relPath);
+        } else if (typeof base.notifyChange === 'function') {
+          base.notifyChange(relPath);
+        }
+      };
+      return wrapped;
+    }
+
+    var bgRunning = false;
+    function runBgItems(items, meta, baseDone, totalVaultFiles) {
+      if (bgRunning || !items || !items.length) return Promise.resolve();
+      bgRunning = true;
+      var store = makeLiveNotifyStore();
+      return window.__owOneDriveVault.continueBackgroundSync(store, VAULT_ID, items, meta, {
+        onProgress: function (p) {
+          var cur = (baseDone || 0) + (p.done || 0);
+          var tot = totalVaultFiles || ((baseDone || 0) + (p.total || items.length));
+          updateBgPill('OneDrive sync: ' + cur + '/' + tot + ' files');
+        },
+      }).then(function (bgRes) {
+        removeBgPill();
+        if (typeof window.Notice === 'function') {
+          if (bgRes.failures && bgRes.failures.length) {
+            new window.Notice('OneDrive background sync finished (' + bgRes.failures.length + ' failed)');
+          } else {
+            new window.Notice('OneDrive sync complete (' + (baseDone + bgRes.written) + ' files)');
+          }
+        }
+      }).catch(function (err) {
+        console.warn('[ow-onedrive] background sync failed', err);
+        removeBgPill();
+      }).then(function () {
+        bgRunning = false;
+      });
+    }
+
+    var running = false;
+    function doSync() {
+      if (running || bgRunning) return;
+      running = true;
+      setSpin(true);
+      updateBgPill('OneDrive: checking updates…');
+      var store = makeLiveNotifyStore();
+      window.__owOneDriveVault.syncVault(store, VAULT_ID, {
+        targetNote: NOTE_PATH,
+        onProgress: function (p) {
+          if (p.phase === 'tree' && p.files) updateBgPill('OneDrive: listing (' + p.files + ')…');
+          else if (p.phase === 'download' && p.total) updateBgPill('OneDrive: syncing ' + p.done + '/' + p.total);
+        },
+      }).then(function (r) {
+        var msg = onedriveSyncSummary(r);
+        console.log('[ow-onedrive] ' + msg, r);
+        if (typeof window.Notice === 'function') new window.Notice(msg);
+        if (r.deferred && r.deferred.length) {
+          return runBgItems(r.deferred, r.meta, r.written, r.totalFiles);
+        }
+        removeBgPill();
+        if (r.written || r.deleted) {
+          setTimeout(function () { location.reload(); }, 1200);
+        }
+      }).catch(function (e) {
+        console.warn('[ow-onedrive] sync failed', e);
+        removeBgPill();
+        if (typeof window.Notice === 'function') {
+          new window.Notice('OneDrive sync failed: ' + ((e && e.message) || e));
+        }
+      }).then(function () {
+        running = false;
+        setSpin(false);
+      });
+    }
+
+    function mountSyncButton() {
+      var bars = document.querySelectorAll(
+        '.workspace-leaf-content[data-type="file-explorer"] .nav-buttons-container');
+      for (var i = 0; i < bars.length; i++) {
+        var bar = bars[i];
+        if (bar.querySelector('.ow-onedrive-sync-btn')) continue;
+        var btn = document.createElement('div');
+        btn.className = 'clickable-icon nav-action-button ow-onedrive-sync-btn';
+        btn.setAttribute('data-ow-injected', 'onedrive-sync');
+        btn.setAttribute('aria-label', 'Sync from OneDrive');
+        btn.innerHTML = OW_ONEDRIVE_ICON_SVG;
+        btn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          doSync();
+        });
+        bar.appendChild(btn);
+      }
+    }
+
+    owWhenAppReady(function (app) {
+      if (app.commands && typeof app.commands.addCommand === 'function') {
+        app.commands.addCommand({
+          id: 'obsidian-web:onedrive-sync',
+          name: 'Sync from OneDrive',
+          callback: doSync,
+        });
+        app.commands.addCommand({
+          id: 'obsidian-web:copy-onedrive-link',
+          name: 'Copy /onedrive/ share link',
+          callback: function () {
+            var st = window.__owOneDriveVault.getVaultState(VAULT_ID);
+            if (!st || !st.shareUrl) return;
+            var activeFile = app.workspace && app.workspace.getActiveFile && app.workspace.getActiveFile();
+            var activeNote = (activeFile && activeFile.path) ? activeFile.path.replace(/\.md$/, '') : '';
+            var relUrl = window.__owOneDriveVault.buildOneDriveShareUrl(st.shareUrl, activeNote);
+            if (!relUrl) return;
+            var fullUrl = location.origin + relUrl;
+            owDeviceCopyText(fullUrl)
+              .then(function () {
+                if (typeof window.Notice === 'function') new window.Notice('Copied OneDrive vault link');
+              })
+              .catch(function () {
+                if (typeof window.Notice === 'function') new window.Notice(fullUrl);
+              });
+          },
+        });
+      }
+      function whenWorkspaceReady(tries) {
+        if (app.workspace) {
+          mountSyncButton();
+          app.workspace.on('layout-change', mountSyncButton);
+          if (pendingBg && pendingBg.items && pendingBg.items.length) {
+            runBgItems(pendingBg.items, pendingBg.meta, pendingBg.done, pendingBg.total);
+          } else if (resumeBg) {
+            window.__owOneDriveVault.syncVault(makeLiveNotifyStore(), VAULT_ID, {
+              background: true,
+              targetNote: NOTE_PATH,
+            }).then(function (r) {
+              if (r && r.deferred && r.deferred.length) {
+                return runBgItems(r.deferred, r.meta, 0, r.totalFiles);
+              }
+            }).catch(function (err) {
+              console.warn('[ow-onedrive] resume sync failed', err);
+            });
+          }
+          return;
+        }
+        if ((tries || 0) >= 160) return;
+        setTimeout(function () { whenWorkspaceReady((tries || 0) + 1); }, 50);
+      }
+      whenWorkspaceReady(0);
+    });
+  }
+
   setStatus('Verifying vault...');
 
   // אמת שה-vault קיים: local → OPFS getDirectoryHandle (idempotent, אין
@@ -2571,7 +3241,7 @@ const MOBILE_SCRIPTS = [
       window.__owFolderRoot = h;                                 // רק אחרי granted
       return { isDirectory: true };
     })();
-  } else if (VAULT_TYPE === 'local' || VAULT_TYPE === 'github') {
+  } else if (VAULT_TYPE === 'local' || VAULT_TYPE === 'github' || VAULT_TYPE === 'onedrive') {
     // 'github' shares this branch on purpose: an OPFS-backed GitHub vault's
     // storage IS an ordinary OPFS vault directory. What makes it a GitHub
     // vault is the clone/pull step below, which runs after verification and
@@ -2635,10 +3305,18 @@ const MOBILE_SCRIPTS = [
       // A failed clone leaves the recorded commit unset, so the next open
       // retries — and the vault still opens (empty, with the error visible)
       // rather than being discarded.
+      var forceRefreshVault = false;
+      try {
+        if (sessionStorage.getItem('ow-force-refresh:' + VAULT_ID) === '1') {
+          forceRefreshVault = true;
+          sessionStorage.removeItem('ow-force-refresh:' + VAULT_ID);
+        }
+      } catch (_) {}
+
       if (VAULT_TYPE === 'github' && window.__owGithubRepo) {
         var ghState = window.__owGithubRepo.getVaultState(VAULT_ID);
-        if (ghState && !ghState.commit) {
-          setStatus('Cloning ' + ghState.owner + '/' + ghState.repo + ' from GitHub…');
+        if (ghState && (!ghState.commit || forceRefreshVault)) {
+          setStatus((forceRefreshVault ? 'Refreshing ' : 'Cloning ') + ghState.owner + '/' + ghState.repo + ' from GitHub…');
           try {
             var ghResult = await window.__owGithubRepo.syncVault(makeGithubStore(), VAULT_ID, {
               // Only a folder on disk gets a .git: OPFS is invisible to every
@@ -2646,7 +3324,8 @@ const MOBILE_SCRIPTS = [
               // second compressed copy of the repository against the browser's
               // storage quota, for a repository nothing can ever open.
               git: isFolderBacked(),
-              onProgress: function (p) { setStatus(githubProgressText(p)); },
+              force: forceRefreshVault,
+              onProgress: function (p) { setStatus(githubProgressText(p, forceRefreshVault)); },
             });
             console.log('[ow-github] ' + githubSyncSummary(ghResult), ghResult);
           } catch (e) {
@@ -2658,6 +3337,42 @@ const MOBILE_SCRIPTS = [
             // vault whose Pull button still works is the recoverable outcome.
             await new Promise(function (r) { setTimeout(r, 2500); });
           }
+        }
+      }
+
+      // ── OneDrive vault — first-open clone ──────────────────────────────
+      var pendingOneDriveBg = null;
+      var resumeOneDriveBg = false;
+      if (VAULT_TYPE === 'onedrive' && window.__owOneDriveVault) {
+        var odState = window.__owOneDriveVault.getVaultState(VAULT_ID);
+        if (odState && (!odState.syncedAt || forceRefreshVault)) {
+          setStatus(
+            forceRefreshVault
+              ? ('Refreshing vault from OneDrive (' + (odState.name || (__owV && __owV.name) || 'vault') + ')…')
+              : ('Connecting to OneDrive (' + (odState.name || (__owV && __owV.name) || 'vault') + ')…')
+          );
+          try {
+            var odResult = await window.__owOneDriveVault.syncVault(makeOneDriveStore(), VAULT_ID, {
+              targetNote: NOTE_PATH,
+              force: forceRefreshVault,
+              onProgress: function (p) { setStatus(onedriveProgressText(p, forceRefreshVault)); },
+            });
+            console.log('[ow-onedrive] ' + onedriveSyncSummary(odResult), odResult);
+            if (odResult && odResult.deferred && odResult.deferred.length) {
+              pendingOneDriveBg = {
+                items: odResult.deferred,
+                meta: odResult.meta,
+                total: odResult.totalFiles,
+                done: odResult.written,
+              };
+            }
+          } catch (e) {
+            console.warn('[ow-onedrive] clone failed', e);
+            setStatus('OneDrive sync failed: ' + ((e && e.message) || e));
+            await new Promise(function (r) { setTimeout(r, 2500); });
+          }
+        } else if (odState && !odState.complete) {
+          resumeOneDriveBg = true;
         }
       }
 
@@ -2856,6 +3571,9 @@ const MOBILE_SCRIPTS = [
       // installGithubPullTrigger itself (no-op for every other type).
       installGithubPullTrigger();
 
+      // OneDrive background hydration & manual "Sync from OneDrive" command/button.
+      installOneDrivePullTrigger(pendingOneDriveBg, resumeOneDriveBg);
+
       // Command palette entry to copy a shareable /on-this-device/ link when
       // the vault is linked to a device/UNC path.
       installDeviceFolderCommand();
@@ -2876,7 +3594,7 @@ const MOBILE_SCRIPTS = [
       // לשם המוצג בכספת server ❌"), יתום (אין רשומה) נופל ל-getName הרגיל
       // (§9 Q3). ה-guard רץ רק בזרימת ה-VAULT_ID (לא בזרימת no-vault למעלה,
       // ששם VAULT_TYPE='server' תמיד) — עונה על גבול §2 "אחרי app-ready".
-      if ((VAULT_TYPE === 'local' || VAULT_TYPE === 'folder' || VAULT_TYPE === 'github') && __owV && __owV.name) {
+      if ((VAULT_TYPE === 'local' || VAULT_TYPE === 'folder' || VAULT_TYPE === 'github' || VAULT_TYPE === 'onedrive') && __owV && __owV.name) {
         owWhenAppReady(function (app) {
           var desired = __owV.name;
           if (app.vault && typeof app.vault.getName === 'function') {

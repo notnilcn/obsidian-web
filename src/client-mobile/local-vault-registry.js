@@ -118,6 +118,29 @@
     return '/' + pSegs.join('/');
   }
 
+  function normalizeOneDriveKey(val) {
+    if (typeof window !== 'undefined' && window.__owOneDriveVault &&
+        typeof window.__owOneDriveVault.normalizeLookupKey === 'function') {
+      return window.__owOneDriveVault.normalizeLookupKey(val);
+    }
+    if (typeof val !== 'string') return null;
+    var s = val.trim();
+    if (!s) return null;
+    if (/^https?:\/{1,2}/i.test(s) || /^(?:1drv\.ms|onedrive\.live\.com|(?:www\.)?onedrive\.com)(?:\/|\?|$)/i.test(s)) {
+      if (/^https:\/(?!\/)/i.test(s)) s = 'https://' + s.slice(7);
+      else if (/^http:\/(?!\/)/i.test(s)) s = 'https://' + s.slice(6);
+      else if (/^http:\/\//i.test(s)) s = 'https://' + s.slice(7);
+      else if (!/^https:\/\//i.test(s)) s = 'https://' + s;
+      try {
+        var u = new URL(s);
+        return 'https://' + u.hostname.toLowerCase() + u.pathname + u.search;
+      } catch (_) {
+        return s;
+      }
+    }
+    return s;
+  }
+
   function toEntry(id, v) {
     var out = {
       id: id,
@@ -128,6 +151,12 @@
     };
     if (typeof v.devicePath === 'string' && v.devicePath) {
       out.devicePath = v.devicePath;
+    }
+    if (typeof v.onedriveUrl === 'string' && v.onedriveUrl) {
+      out.onedriveUrl = v.onedriveUrl;
+    }
+    if (typeof v.onedriveKey === 'string' && v.onedriveKey) {
+      out.onedriveKey = v.onedriveKey;
     }
     return out;
   }
@@ -148,6 +177,12 @@
       var out = { name: v.name, createdAt: v.createdAt, type: v.type || 'local', storage: storageOf(v) };
       if (typeof v.devicePath === 'string' && v.devicePath) {
         out.devicePath = v.devicePath;
+      }
+      if (typeof v.onedriveUrl === 'string' && v.onedriveUrl) {
+        out.onedriveUrl = v.onedriveUrl;
+      }
+      if (typeof v.onedriveKey === 'string' && v.onedriveKey) {
+        out.onedriveKey = v.onedriveKey;
       }
       return out;
     },
@@ -171,9 +206,17 @@
       if (opts && typeof opts.devicePath === 'string' && opts.devicePath) {
         map[id].devicePath = String(opts.devicePath);
       }
+      if (opts && typeof opts.onedriveUrl === 'string' && opts.onedriveUrl) {
+        map[id].onedriveUrl = String(opts.onedriveUrl);
+      }
+      if (opts && typeof opts.onedriveKey === 'string' && opts.onedriveKey) {
+        map[id].onedriveKey = String(opts.onedriveKey);
+      }
       save(map);
       var out = { id: id, name: map[id].name, type: map[id].type, storage: storageOf(map[id]) };
       if (map[id].devicePath) out.devicePath = map[id].devicePath;
+      if (map[id].onedriveUrl) out.onedriveUrl = map[id].onedriveUrl;
+      if (map[id].onedriveKey) out.onedriveKey = map[id].onedriveKey;
       return out;
     },
     setDevicePath: function (id, devicePath) {
@@ -197,6 +240,37 @@
         if (!entry.devicePath) continue;
         if (normalizeDevicePathKey(entry.devicePath) === target) {
           if (entry.storage === 'folder') return entry;
+          if (!fallback) fallback = entry;
+        }
+      }
+      return fallback;
+    },
+    setOneDriveMeta: function (id, meta) {
+      var map = load();
+      if (!map[id]) return false;
+      var m = meta || {};
+      if (Object.prototype.hasOwnProperty.call(m, 'url')) {
+        if (typeof m.url === 'string' && m.url) map[id].onedriveUrl = String(m.url);
+        else delete map[id].onedriveUrl;
+      }
+      if (Object.prototype.hasOwnProperty.call(m, 'key')) {
+        if (typeof m.key === 'string' && m.key) map[id].onedriveKey = String(m.key);
+        else delete map[id].onedriveKey;
+      }
+      save(map);
+      return true;
+    },
+    findByOneDrive: function (urlOrKey) {
+      var target = normalizeOneDriveKey(urlOrKey);
+      if (!target) return null;
+      var entries = this.list();
+      var fallback = null;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        var matchUrl = entry.onedriveUrl && normalizeOneDriveKey(entry.onedriveUrl) === target;
+        var matchKey = entry.onedriveKey && normalizeOneDriveKey(entry.onedriveKey) === target;
+        if (matchUrl || matchKey) {
+          if (entry.type === 'onedrive') return entry;
           if (!fallback) fallback = entry;
         }
       }

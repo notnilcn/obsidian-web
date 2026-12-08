@@ -700,7 +700,7 @@
   // type answered both questions, which is why this used to read `t`.)
   function fsBackend() {
     const t = window.__owVaultType;
-    if (t === 'local' || t === 'folder' || t === 'github') {
+    if (t === 'local' || t === 'folder' || t === 'github' || t === 'onedrive') {
       if (!window.__owLocalFs) {
         const isFolder = window.__owVaultStorage === 'folder' || t === 'folder';
         const getRoot = isFolder ? (async () => window.__owFolderRoot) : undefined;

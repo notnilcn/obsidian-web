@@ -28,6 +28,7 @@ if ('serviceWorker' in navigator) {
   }
 
   navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (window.__owResetInProgress) return;
     if (refreshing || !hadController) return;   // רק על update אמיתי, לא על first-install
     if (Date.now() - loadedAt < LOAD_WINDOW_MS) {
       refreshing = true;
@@ -38,6 +39,7 @@ if ('serviceWorker' in navigator) {
   });
 
   window.addEventListener('load', function () {
+    if (window.__owResetInProgress) return;
     navigator.serviceWorker.register('/sw.js')
       .then(function (reg) { try { reg.update(); } catch (e) {} })   // בדיקת-עדכון יזומה בכל טעינה
       .catch(function (e) { console.warn('[ow] SW register failed', e); });

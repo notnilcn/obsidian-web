@@ -91,6 +91,12 @@
   <!-- device-folder-link — "/on-this-device/<path>" local & UNC network folder
        deep-link parsing/normalization. Must load before boot.js. -->
   <script src="/client-mobile/storage/device-folder-link.js?v=1"></script>
+  <!-- onedrive-vault — "/onedrive/<shareUrl>" public OneDrive folder -> OPFS
+       cloning and progressive sync. Must load before boot.js. -->
+  <script src="/client-mobile/storage/onedrive-vault.js?v=1"></script>
+  <!-- site-reset — OPFS vault cleanup + full origin site-data wipe for
+       /onedrive/refresh|reset and /github/refresh|reset routes. -->
+  <script src="/client-mobile/storage/site-reset.js?v=1"></script>
 
   <!-- 0d. Pure vault-root-path detection (docs/plans/electron-shim-foundation.md
        §3.3) — consumed by capacitor-shim.js's Filesystem.readFile to answer
