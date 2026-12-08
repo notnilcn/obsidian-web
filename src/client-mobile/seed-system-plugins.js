@@ -51,7 +51,7 @@
       man = await fetch('/system-plugins/manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
       base = 'static';
     }
-    if (!man || !man.plugins) return;
+    if (!man || !man.plugins || man.plugins.length === 0) return;
 
     const enabled = [];
     for (const p of man.plugins) {

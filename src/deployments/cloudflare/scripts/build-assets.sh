@@ -286,6 +286,7 @@ else
 fi
 
 # manifest.json — finding 2: env מיוצא inline לפני node -e (אחרת process.env undefined → abort)
+mkdir -p "$PUBLIC_DIR/system-plugins"
 LAYOUT_VER="$LAYOUT_VER" LAYOUT_ENABLED="$LAYOUT_ENABLED" LS_VERSION="$LS_VERSION" LS_FILES="$LS_FILES" LS_ENABLED="$LS_ENABLED" OUT="$PUBLIC_DIR_NATIVE/system-plugins/manifest.json" node -e '
   const fs=require("fs");
   const plugins=[];

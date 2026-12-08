@@ -18,10 +18,10 @@ test('DEFAULTS mirrors src/config/deploy-config.json — today\'s hardcoded beha
   assert.equal(DEFAULTS.demoVault.enabled, false);
   assert.equal(DEFAULTS.layout.default, 'auto');
   assert.equal(DEFAULTS.layout.threshold, 900);
-  assert.equal(DEFAULTS.plugins['obsidian-livesync'].install, true);
+  assert.equal(DEFAULTS.plugins['obsidian-livesync'].install, false);
   assert.equal(DEFAULTS.plugins['obsidian-livesync'].enabled, false);
-  assert.equal(DEFAULTS.plugins['obsidian-web-layout'].install, true);
-  assert.equal(DEFAULTS.plugins['obsidian-web-layout'].enabled, true);
+  assert.equal(DEFAULTS.plugins['obsidian-web-layout'].install, false);
+  assert.equal(DEFAULTS.plugins['obsidian-web-layout'].enabled, false);
   assert.equal(DEFAULTS.defaultVaultLocation, 'device');
   assert.equal(DEFAULTS.defaultRepo.enabled, false);
 });
@@ -83,8 +83,8 @@ test('deepMerge merges nested objects key-by-key (does not replace the whole sub
 test('deepMerge merges deeply-nested plugin flags independently', () => {
   const merged = deepMerge(DEFAULTS, { plugins: { 'obsidian-livesync': { enabled: true } } });
   assert.equal(merged.plugins['obsidian-livesync'].enabled, true);
-  assert.equal(merged.plugins['obsidian-livesync'].install, true);   // sibling preserved
-  assert.equal(merged.plugins['obsidian-web-layout'].enabled, true);   // untouched branch preserved
+  assert.equal(merged.plugins['obsidian-livesync'].install, false);   // sibling preserved
+  assert.equal(merged.plugins['obsidian-web-layout'].enabled, false);   // untouched branch preserved
 });
 
 test('deepMerge does not mutate the base object (DEFAULTS stays pristine across calls)', () => {

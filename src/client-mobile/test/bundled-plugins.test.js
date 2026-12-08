@@ -30,6 +30,7 @@ const EXPECTED_PLUGIN_IDS = [
   'advanced-canvas',
   'local-html-embed',
   'obsidian-custom-frames',
+  'obsidian-web-layout',
   'office-suite',
   'sync-embeds',
   'vscode-editor',
@@ -202,7 +203,7 @@ test('buildBundledPlugins copies .wasm files bit-exact and obeys exclusions/over
     config: { bundledPlugins: { enabled: true, overrides: { 'sync-embeds': { enabled: false } } } },
   });
 
-  assert.equal(manifest.plugins.length, 6);
+  assert.equal(manifest.plugins.length, EXPECTED_PLUGIN_IDS.length);
   assert.equal(manifest.plugins.find((p) => p.id === 'sync-embeds').enabled, false);
   for (const wasmName of ['tree-sitter-c_sharp.wasm', 'tree-sitter-rust.wasm', 'web-tree-sitter.wasm']) {
     const srcWasm = path.join(REAL_BUNDLED_DIR, 'vscode-editor', wasmName);

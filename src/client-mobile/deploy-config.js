@@ -38,10 +38,15 @@
     defaultVaultLocation: 'device',
     seedExampleContent: false,
     plugins: {
-      'obsidian-livesync': { install: true, enabled: false },
-      'obsidian-web-layout': { install: true, enabled: true }
+      'obsidian-livesync': { install: false, enabled: false },
+      'obsidian-web-layout': { install: false, enabled: false }
     },
-    bundledPlugins: { enabled: true, overrides: {} },
+    bundledPlugins: {
+      enabled: true,
+      overrides: {
+        'obsidian-web-layout': { install: true, enabled: true }
+      }
+    },
     layout: { default: 'auto', threshold: 900 },
     demoVault: { enabled: false, id: '0000demo0000demo' },
     // Single-repository deployment (storage/github-repo.js defaultRepoUrl):

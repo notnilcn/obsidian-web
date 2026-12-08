@@ -40,8 +40,12 @@ test('build-assets.sh: plugins install/enabled follow config.json + index.html g
 
   // ── layout-switcher: config-driven, no network dependency ────────────────
   const layout = manifest.plugins.find((p) => p.id === 'obsidian-web-layout');
-  expect(layout).toBeTruthy();
-  expect(layout.enabled).toBe(config.plugins['obsidian-web-layout'].enabled);
+  if (config.plugins['obsidian-web-layout'].install) {
+    expect(layout).toBeTruthy();
+    expect(layout.enabled).toBe(config.plugins['obsidian-web-layout'].enabled);
+  } else {
+    expect(layout).toBeUndefined();
+  }
   expect(fs.existsSync(path.join(PUBLIC_DIR, 'system-plugins', 'obsidian-web-layout'))).toBe(
     config.plugins['obsidian-web-layout'].install,
   );
@@ -235,6 +239,7 @@ test('build-assets.sh: packages all 6 bundled community plugins with bit-exact .
     'advanced-canvas',
     'local-html-embed',
     'obsidian-custom-frames',
+    'obsidian-web-layout',
     'office-suite',
     'sync-embeds',
     'vscode-editor',
