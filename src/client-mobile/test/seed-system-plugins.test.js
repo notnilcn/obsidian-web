@@ -245,3 +245,80 @@ test('seedSystemPlugins does not use static fallback when /api/system-plugins su
 
   assert.ok(!fake.calls.some((u) => u.startsWith('/system-plugins/')), 'static fallback not consulted when /api succeeds');
 });
+
+test('seedSystemPlugins writes binary files (.wasm, >65KB, invalid UTF-8 bytes) as base64 without encoding=utf8', async (t) => {
+  const invalidUtf8Wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff, 0xfe, 0x80, 0xc3, 0x28]);
+  const largeBin = new Uint8Array(70000);
+  for (let i = 0; i < largeBin.length; i++) largeBin[i] = (i * 17 + 3) & 0xff;
+
+  const writes = [];
+  const files = new Map();
+  const store = {
+    async readFile({ path }) {
+      if (!files.has(path)) {
+        const e = new Error('not found: ' + path);
+        e.code = 'ENOENT';
+        throw e;
+      }
+      return { data: files.get(path) };
+    },
+    async writeFile({ path, data, encoding }) {
+      writes.push({ path, data, encoding });
+      files.set(path, data);
+      return { uri: '' };
+    },
+  };
+
+  const manifest = {
+    plugins: [{
+      id: 'vscode-editor',
+      version: '1.0.5',
+      files: [
+        'manifest.json',
+        'web-tree-sitter.wasm',
+        { name: 'sub/large.wasm', binary: true },
+      ],
+    }],
+  };
+
+  const binMap = {
+    '/system-plugins/manifest.json': { json: manifest },
+    '/system-plugins/vscode-editor/manifest.json': new TextEncoder().encode('{"id":"vscode-editor"}'),
+    '/system-plugins/vscode-editor/web-tree-sitter.wasm': invalidUtf8Wasm,
+    '/system-plugins/vscode-editor/sub/large.wasm': largeBin,
+  };
+
+  const origFetch = global.fetch;
+  global.fetch = async (url) => {
+    if (url === '/api/system-plugins') return { ok: false, status: 404 };
+    const hit = binMap[url];
+    if (!hit) return { ok: false, status: 404 };
+    if (hit.json) return { ok: true, json: async () => hit.json };
+    return {
+      ok: true,
+      arrayBuffer: async () => hit.buffer.slice(hit.byteOffset, hit.byteOffset + hit.byteLength),
+    };
+  };
+  t.after(() => { global.fetch = origFetch; });
+
+  await seedSystemPlugins(store);
+
+  const manifestWrite = writes.find((w) => w.path === '.obsidian/plugins/vscode-editor/manifest.json');
+  assert.equal(manifestWrite.encoding, 'utf8');
+
+  const smallWasmWrite = writes.find((w) => w.path === '.obsidian/plugins/vscode-editor/web-tree-sitter.wasm');
+  assert.equal(smallWasmWrite.encoding, undefined, 'binary file must NOT pass encoding=utf8');
+  assert.deepEqual(
+    new Uint8Array(Buffer.from(smallWasmWrite.data, 'base64')),
+    invalidUtf8Wasm,
+    'invalid UTF-8 wasm bytes must round-trip bit-for-bit',
+  );
+
+  const largeWasmWrite = writes.find((w) => w.path === '.obsidian/plugins/vscode-editor/sub/large.wasm');
+  assert.equal(largeWasmWrite.encoding, undefined, 'large binary file must NOT pass encoding=utf8');
+  assert.deepEqual(
+    new Uint8Array(Buffer.from(largeWasmWrite.data, 'base64')),
+    largeBin,
+    'large (>65KB) binary file must round-trip bit-for-bit across chunked base64',
+  );
+});

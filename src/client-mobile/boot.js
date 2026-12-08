@@ -2774,6 +2774,21 @@ const MOBILE_SCRIPTS = [
         } catch (e) { console.warn('[ow] re-seed example vault (content changed) failed', e); }
       }
 
+      // Load bundled community plugins manifest + fetch fallback BEFORE Obsidian
+      // scripts run so Filesystem overlay & large-file (.wasm) reads are ready
+      // when PluginManager initializes.
+      if (window.__owBundledPlugins) {
+        try {
+          await window.__owBundledPlugins.loadManifest({
+            vaultId: VAULT_ID,
+            config: window.__owConfig,
+          });
+          window.__owBundledPlugins.installResourceFetchFallback();
+        } catch (e) {
+          console.warn('[ow] bundled plugins manifest load failed', e);
+        }
+      }
+
       setStatus('Loading Obsidian mobile...');
       console.log('[obsidian-web] vault ok, injecting mobile scripts');
 
@@ -2819,6 +2834,12 @@ const MOBILE_SCRIPTS = [
       // הזרקה דינמית — browser מוריד במקביל, מריץ לפי סדר (async=false).
       // חולצה ל-injectMobileScripts() למעלה — נגישה גם לזרימת ה-no-vault.
       injectMobileScripts();
+
+      if (window.__owBundledPlugins && window.__owBundledPlugins.hasPlugins()) {
+        owWhenAppReady(function (app) {
+          window.__owBundledPlugins.attachToApp(app, VAULT_ID);
+        });
+      }
 
       // folder-vault external-change refresh (docs/plans/folder-watch.md §2) —
       // VAULT_TYPE guard is inside installFolderRefreshWatch itself (no-op

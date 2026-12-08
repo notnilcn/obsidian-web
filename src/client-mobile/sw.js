@@ -80,6 +80,10 @@ const MIME_BY_EXT = {
   mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4',
   mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav',
   m4a: 'audio/mp4', flac: 'audio/flac',
+  wasm: 'application/wasm',
+  html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
+  js: 'application/javascript; charset=utf-8', json: 'application/json; charset=utf-8',
+  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
 };
 function owresMime(name) {
   const idx = name.lastIndexOf('.');
@@ -149,11 +153,35 @@ function owresRpcRead(vaultId, relPath) {
   }));
 }
 
+function owresBundledFallback(relPath) {
+  const m = /^\.obsidian\/plugins\/([^/]+)\/(.+)$/.exec(String(relPath || ''));
+  if (!m) return Promise.reject(new Error('not a bundled plugin path'));
+  const id = m[1];
+  const subPath = m[2];
+  if (!subPath || subPath === 'data.json' || subPath.split('/').some((s) => !s || s === '..' || s.startsWith('.'))) {
+    return Promise.reject(new Error('invalid bundled plugin path'));
+  }
+  const bundledPath = '/bundled-plugins/' + encodeURIComponent(id) + '/' +
+    subPath.split('/').map(encodeURIComponent).join('/');
+  const bundledReq = new Request(self.location.origin + bundledPath);
+  return caches.open(CACHE).then((c) =>
+    c.match(bundledReq).then((hit) => {
+      if (hit && hit.ok) return hit.blob();
+      return fetch(bundledReq).then((res) => {
+        if (!res || !res.ok) throw new Error('bundled plugin file not found');
+        c.put(bundledReq, res.clone());
+        return res.blob();
+      });
+    })
+  );
+}
+
 function handleOwRes(req, url) {
   const parsed = normalizeOwResPath(url.pathname);
   if (!parsed) return Promise.resolve(new Response('Not found', { status: 404 }));
   return owresOpfsRead(parsed.vaultId, parsed.realRel)
     .catch(() => owresRpcRead(parsed.vaultId, parsed.realRel))   // not an OPFS ('local') vault → try folder RPC
+    .catch(() => owresBundledFallback(parsed.realRel))         // bundled plugin static asset fallback
     .then((file) => buildOwResResponse(file, parsed.realRel, req))
     .catch(() => new Response('Not found', { status: 404 }));
 }

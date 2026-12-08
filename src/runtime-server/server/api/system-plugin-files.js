@@ -30,6 +30,7 @@ const MIME_BY_EXT = {
   '.json': 'application/json',
   '.js': 'application/javascript',
   '.css': 'text/css',
+  '.wasm': 'application/wasm',
 };
 
 // Which system plugins to auto-seed into OPFS vaults, and whether to enable

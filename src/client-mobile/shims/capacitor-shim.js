@@ -748,7 +748,25 @@
           if (owResolveNativeVaultId(p) !== null) {
             return Promise.reject(capError('EISDIR', 'illegal operation on a directory, read'));
           }
+          if (window.__owBundledPlugins && window.__owBundledPlugins.hasPlugins() && (window.__owVaultId || getVaultId())) {
+            const args = arguments;
+            return window.__owBundledPlugins.readFile(p, opts || {}, function (nextOpts) {
+              return nextOpts ? v.call(b, nextOpts) : v.apply(b, args);
+            });
+          }
           return v.call(b, opts);
+        };
+      }
+      if ((prop === 'stat' || prop === 'readdir' || prop === 'writeFile' || prop === 'mkdir') && typeof v === 'function') {
+        return function (opts) {
+          if (window.__owBundledPlugins && window.__owBundledPlugins.hasPlugins() && (window.__owVaultId || getVaultId())) {
+            const args = arguments;
+            const p = fullPath(opts || {});
+            return window.__owBundledPlugins[prop](p, opts || {}, function (nextOpts) {
+              return nextOpts ? v.call(b, nextOpts) : v.apply(b, args);
+            });
+          }
+          return v.apply(b, arguments);
         };
       }
       // bind is mandatory, not optional (avigail fix): OpfsStore.trash does

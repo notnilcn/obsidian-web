@@ -222,3 +222,47 @@ test('build-assets.sh: public output contains every boot asset in MOBILE_SCRIPTS
     expect(fs.statSync(filePath).size).toBeGreaterThan(0);
   }
 }, 120000);
+
+test('build-assets.sh: packages all 6 bundled community plugins with bit-exact .wasm binaries and zero data.json/.gitignore', () => {
+  execSync('bash scripts/build-assets.sh', { cwd: CF_DIR, stdio: 'pipe', timeout: 120000 });
+
+  const bundledDir = path.join(PUBLIC_DIR, 'bundled-plugins');
+  const manifestPath = path.join(bundledDir, 'manifest.json');
+  expect(fs.existsSync(manifestPath)).toBe(true);
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const expectedIds = [
+    'advanced-canvas',
+    'local-html-embed',
+    'obsidian-custom-frames',
+    'office-suite',
+    'sync-embeds',
+    'vscode-editor',
+  ];
+  expect(manifest.plugins.map((p) => p.id)).toEqual(expectedIds);
+
+  for (const plugin of manifest.plugins) {
+    expect(plugin.enabled).toBe(true);
+    for (const file of plugin.files) {
+      const outFile = path.join(bundledDir, plugin.id, ...file.name.split('/'));
+      expect(fs.existsSync(outFile)).toBe(true);
+      expect(fs.statSync(outFile).size).toBe(file.size);
+    }
+    expect(fs.existsSync(path.join(bundledDir, plugin.id, 'data.json'))).toBe(false);
+    expect(fs.existsSync(path.join(bundledDir, plugin.id, '.gitignore'))).toBe(false);
+  }
+
+  const vscodeEntry = manifest.plugins.find((p) => p.id === 'vscode-editor');
+  for (const wasmName of ['tree-sitter-c_sharp.wasm', 'tree-sitter-rust.wasm', 'web-tree-sitter.wasm']) {
+    const fileMeta = vscodeEntry.files.find((f) => f.name === wasmName);
+    expect(fileMeta).toBeTruthy();
+    expect(fileMeta.binary).toBe(true);
+    const srcHash = crypto.createHash('sha256')
+      .update(fs.readFileSync(path.join(MAIN_DIR, 'src', 'bundled-plugins', 'vscode-editor', wasmName)))
+      .digest('hex');
+    const outHash = crypto.createHash('sha256')
+      .update(fs.readFileSync(path.join(bundledDir, 'vscode-editor', wasmName)))
+      .digest('hex');
+    expect(outHash).toBe(srcHash);
+  }
+}, 120000);

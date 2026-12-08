@@ -20,6 +20,30 @@
 (function () {
   'use strict';
 
+  const TEXT_EXTENSIONS = new Set([
+    '.js', '.mjs', '.cjs', '.json', '.css', '.txt', '.md',
+    '.svg', '.html', '.htm', '.xml', '.yml', '.yaml', '.map',
+  ]);
+
+  function isBinaryFilename(name) {
+    const str = String(name || '');
+    const slash = str.lastIndexOf('/');
+    const base = slash === -1 ? str : str.slice(slash + 1);
+    const dot = base.lastIndexOf('.');
+    if (dot === -1) return true;
+    return !TEXT_EXTENSIONS.has(base.slice(dot).toLowerCase());
+  }
+
+  function arrayBufferToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    const CHUNK = 0x8000;
+    let s = '';
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(s);
+  }
+
   async function seedSystemPlugins(store) {
     let man = await fetch('/api/system-plugins').then((r) => (r.ok ? r.json() : null)).catch(() => null);
     let base = 'server';
@@ -44,14 +68,25 @@
       // ולא מתעדכן; ה-boot הבא ינסה שוב כי המ-marker לא ישקף את הגרסה הנוכחית).
       let allOk = true;
       for (const f of p.files) {
+        const fileName = (typeof f === 'object' && f !== null) ? f.name : f;
+        if (!fileName) continue;
+        const encodedStaticPath = String(fileName).split('/').map(encodeURIComponent).join('/');
         const url = base === 'static'
-          ? '/system-plugins/' + p.id + '/' + encodeURIComponent(f)
-          : '/api/system-plugin-file?id=' + encodeURIComponent(p.id) + '&file=' + encodeURIComponent(f);
+          ? '/system-plugins/' + encodeURIComponent(p.id) + '/' + encodedStaticPath
+          : '/api/system-plugin-file?id=' + encodeURIComponent(p.id) + '&file=' + encodeURIComponent(fileName);
         const resp = await fetch(url).catch(() => null);
         if (!resp || !resp.ok) { allOk = false; break; }
         const buf = await resp.arrayBuffer();
-        // system plugins שלנו טקסט (json/js/css) → utf8 (עקבי עם חוזה OpfsStore)
-        await store.writeFile({ path: dir + '/' + f, data: new TextDecoder().decode(buf), encoding: 'utf8' });
+        const isBinary = (typeof f === 'object' && f !== null && typeof f.binary === 'boolean')
+          ? f.binary
+          : isBinaryFilename(fileName);
+        if (isBinary) {
+          // Binary files (.wasm, .png, etc.) must be passed as base64 without encoding
+          // so OpfsStore writes raw bytes without UTF-8 corruption.
+          await store.writeFile({ path: dir + '/' + fileName, data: arrayBufferToBase64(buf) });
+        } else {
+          await store.writeFile({ path: dir + '/' + fileName, data: new TextDecoder().decode(buf), encoding: 'utf8' });
+        }
       }
       if (allOk) {
         await store.writeFile({ path: marker, data: p.version, encoding: 'utf8' });
@@ -73,8 +108,8 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { seedSystemPlugins };
+    module.exports = { seedSystemPlugins, isBinaryFilename, arrayBufferToBase64 };
   } else if (typeof window !== 'undefined') {
-    window.__owSeedSystemPlugins = { seedSystemPlugins };
+    window.__owSeedSystemPlugins = { seedSystemPlugins, isBinaryFilename, arrayBufferToBase64 };
   }
 })();
