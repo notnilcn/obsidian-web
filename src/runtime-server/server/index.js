@@ -120,10 +120,13 @@ function createApp(appConfig = {}) {
   // /vault/<id> (an id that only means something in the sender's own browser),
   // this one carries enough to materialise the vault on any device, which is
   // what makes a link to a vault shareable at all.
+  // /on-this-device(/*) — local folder & UNC network drive vault deep link.
+  // Same shell: boot.js parses the path and opens or prompts for the folder.
   app.get([
     '/starter', '/starter.html',
     '/vault/:id', '/vault/:id/*',
     '/github/:owner/:repo', '/github/:owner/:repo/*',
+    '/on-this-device', '/on-this-device/*',
   ], (req, res) => {
     sendHtmlWithCacheBust(res, path.join(appConfig.clientMobilePath, 'index.html'));
   });

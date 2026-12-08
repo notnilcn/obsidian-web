@@ -499,9 +499,15 @@
       try {
         dir = await window.showDirectoryPicker({ mode: 'readwrite' });
       } catch (e) {
+        if (e && e.name !== 'AbortError' && typeof window.Notice === 'function') {
+          new window.Notice(
+            'Could not open this folder with write access. For network or read-only folders, try opening via /on-this-device/.'
+          );
+        }
         throw capError('CANCELED', 'canceled');   // picker dismissed/denied — native swallows this silently
       }
-      const created = window.__owLocalVaults.create(dir.name, { type: 'folder' });
+      const folderName = String(dir.name || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'Folder';
+      const created = window.__owLocalVaults.create(folderName, { type: 'folder' });
       await window.__owFolderHandles.saveHandle(created.id, dir);
       return { path: created.id + '/' + created.name, isRoot: false };
     },

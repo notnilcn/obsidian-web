@@ -73,6 +73,9 @@
 
   function rethrowAsEnoent(e, message) {
     if (e && typeof e.code === 'string') throw e; // real capError (code is a string, e.g. 'ENOENT'); DOMException.code is numeric
+    if (e && (e.name === 'NotAllowedError' || e.name === 'NoModificationAllowedError' || e.name === 'SecurityError')) {
+      throw capError('EACCES', e.message || message);
+    }
     throw capError('ENOENT', message);
   }
 
@@ -252,10 +255,18 @@
           const relPath = prefix ? prefix + '/' + name : name;
           if (child.kind === 'directory') {
             map.set(relPath, { dir: true, size: 0, mtime: 0 });
-            await walk(child, relPath);
+            try {
+              await walk(child, relPath);
+            } catch (e) {
+              console.warn('[ow] skipping unreadable entry:', relPath, e);
+            }
           } else {
-            const f = await child.getFile();
-            map.set(relPath, { dir: false, size: f.size, mtime: f.lastModified });
+            try {
+              const f = await child.getFile();
+              map.set(relPath, { dir: false, size: f.size, mtime: f.lastModified });
+            } catch (e) {
+              console.warn('[ow] skipping unreadable entry:', relPath, e);
+            }
           }
         }
       }
@@ -281,15 +292,25 @@
           return;
         }
         if (typeof self !== 'undefined' && 'FileSystemObserver' in self) {
-          activeObserver = new self.FileSystemObserver((records) => {
-            for (const r of records) {
-              const comps = (r && r.relativePathComponents) || [];
-              if (comps.length) emitChange(comps.join('/'));
-            }
-          });
-          await activeObserver.observe(root, { recursive: true });
-        } else {
+          try {
+            activeObserver = new self.FileSystemObserver((records) => {
+              for (const r of records) {
+                const comps = (r && r.relativePathComponents) || [];
+                if (comps.length) emitChange(comps.join('/'));
+              }
+            });
+            await activeObserver.observe(root, { recursive: true });
+            return;
+          } catch (e) {
+            console.warn('[ow] FileSystemObserver.observe failed, falling back to snapshot rescan:', e);
+            activeObserver = null;
+          }
+        }
+        try {
           rescanBaseline = await snapshotTree(root); // rescan() diffs against this from now on
+        } catch (e) {
+          console.warn('[ow] folder watch baseline snapshot failed:', e);
+          watchSetupPromise = null;
         }
       })();
       return watchSetupPromise;
@@ -411,8 +432,12 @@
             if (handle.kind === 'directory') {
               files.push({ name, type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' });
             } else {
-              const f = await handle.getFile();
-              files.push({ name, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
+              try {
+                const f = await handle.getFile();
+                files.push({ name, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
+              } catch (e) {
+                console.warn('[ow] skipping unreadable entry:', name, e);
+              }
             }
           }
           return { files };
@@ -546,10 +571,18 @@
             const relPath = prefix ? prefix + '/' + name : name;
             if (handle.kind === 'directory') {
               children.push({ name: relPath, type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' });
-              await walk(handle, relPath);
+              try {
+                await walk(handle, relPath);
+              } catch (e) {
+                console.warn('[ow] skipping unreadable entry:', relPath, e);
+              }
             } else {
-              const f = await handle.getFile();
-              children.push({ name: relPath, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
+              try {
+                const f = await handle.getFile();
+                children.push({ name: relPath, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
+              } catch (e) {
+                console.warn('[ow] skipping unreadable entry:', relPath, e);
+              }
             }
           }
         }

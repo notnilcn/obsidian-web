@@ -62,18 +62,82 @@
     return (v && v.type === 'folder') ? 'folder' : 'opfs';
   }
 
+  function cleanDeviceSegments(str) {
+    var raw = String(str || '').split(/[\\/]+/);
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var seg = raw[i];
+      if (!seg || seg === '.') continue;
+      if (seg === '..') return null;
+      out.push(seg);
+    }
+    return out;
+  }
+
+  // Fallback mirror of device-folder-link.js's normalizeDevicePath so
+  // findByDevicePath works identically even when loaded standalone in tests
+  // without device-folder-link.js attached to window.
+  function normalizeDevicePathKey(p) {
+    if (typeof window !== 'undefined' && window.__owDeviceFolderLink &&
+        typeof window.__owDeviceFolderLink.normalizeDevicePath === 'function') {
+      return window.__owDeviceFolderLink.normalizeDevicePath(p);
+    }
+    if (typeof p !== 'string') return null;
+    var s = p.trim();
+    if (!s) return null;
+    if ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') ||
+        (s.charAt(0) === '\'' && s.charAt(s.length - 1) === '\'')) {
+      s = s.slice(1, -1).trim();
+      if (!s) return null;
+    }
+    if (/[\x00-\x1f]/.test(s)) return null;
+    if (/^\\\\\?\\unc\\/i.test(s)) {
+      s = '\\\\' + s.slice(8);
+    } else if (/^\\\\\?\\([A-Za-z]:)/.test(s)) {
+      s = s.slice(4);
+    }
+    if (/^(?:\\{2,}|\/{2,})/.test(s)) {
+      var uncSegs = cleanDeviceSegments(s.replace(/^[\\/]+/, ''));
+      if (!uncSegs || !uncSegs.length) return null;
+      if (/^[A-Za-z]:$/.test(uncSegs[0])) {
+        var dRest = uncSegs.slice(1);
+        return (dRest.length ? (uncSegs[0] + '\\' + dRest.join('\\')) : (uncSegs[0] + '\\')).toLowerCase();
+      }
+      if (uncSegs.length < 2 || /:/.test(uncSegs[0])) return null;
+      return ('\\\\' + uncSegs.join('\\')).toLowerCase();
+    }
+    var driveCand = s.replace(/^[\\/](?=[A-Za-z]:(?:[\\/]|$))/, '');
+    var m = driveCand.match(/^([A-Za-z]):(?:[\\/](.*))?$/);
+    if (m) {
+      var wRest = cleanDeviceSegments(m[2] || '');
+      if (!wRest) return null;
+      return (wRest.length ? (m[1] + ':\\' + wRest.join('\\')) : (m[1] + ':\\')).toLowerCase();
+    }
+    var pSegs = cleanDeviceSegments(s);
+    if (!pSegs || !pSegs.length) return null;
+    return '/' + pSegs.join('/');
+  }
+
+  function toEntry(id, v) {
+    var out = {
+      id: id,
+      name: v.name,
+      createdAt: v.createdAt,
+      type: v.type || 'local',
+      storage: storageOf(v),
+    };
+    if (typeof v.devicePath === 'string' && v.devicePath) {
+      out.devicePath = v.devicePath;
+    }
+    return out;
+  }
+
   var api = {
     list: function () {
       var map = load();
       return Object.entries(map)
         .map(function (entry) {
-          return {
-            id: entry[0],
-            name: entry[1].name,
-            createdAt: entry[1].createdAt,
-            type: entry[1].type || 'local',
-            storage: storageOf(entry[1]),
-          };
+          return toEntry(entry[0], entry[1]);
         })
         .sort(function (a, b) { return b.createdAt - a.createdAt; });
     },
@@ -81,7 +145,11 @@
       var map = load();
       var v = map[id];
       if (!v) return null;
-      return { name: v.name, createdAt: v.createdAt, type: v.type || 'local', storage: storageOf(v) };
+      var out = { name: v.name, createdAt: v.createdAt, type: v.type || 'local', storage: storageOf(v) };
+      if (typeof v.devicePath === 'string' && v.devicePath) {
+        out.devicePath = v.devicePath;
+      }
+      return out;
     },
     has: function (id) {
       return !!this.get(id);
@@ -94,13 +162,45 @@
     // opts.storage ('folder') — only needed when it does NOT follow from the
     // type: a 'github' vault cloned into a picked directory rather than into
     // OPFS. Omitted, storageOf() derives it, so no existing caller changes.
+    // opts.devicePath — canonical local/UNC folder path linked via /on-this-device/.
     create: function (name, opts) {
       var map = load();
       var id = (opts && opts.id) || uuid();
       map[id] = { name: name || 'Untitled', createdAt: Date.now(), type: (opts && opts.type) || 'local' };
       if (opts && opts.storage) map[id].storage = opts.storage;
+      if (opts && typeof opts.devicePath === 'string' && opts.devicePath) {
+        map[id].devicePath = String(opts.devicePath);
+      }
       save(map);
-      return { id: id, name: map[id].name, type: map[id].type, storage: storageOf(map[id]) };
+      var out = { id: id, name: map[id].name, type: map[id].type, storage: storageOf(map[id]) };
+      if (map[id].devicePath) out.devicePath = map[id].devicePath;
+      return out;
+    },
+    setDevicePath: function (id, devicePath) {
+      var map = load();
+      if (!map[id]) return false;
+      if (typeof devicePath === 'string' && devicePath) {
+        map[id].devicePath = String(devicePath);
+      } else {
+        delete map[id].devicePath;
+      }
+      save(map);
+      return true;
+    },
+    findByDevicePath: function (devicePath) {
+      var target = normalizeDevicePathKey(devicePath);
+      if (!target) return null;
+      var entries = this.list();
+      var fallback = null;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry.devicePath) continue;
+        if (normalizeDevicePathKey(entry.devicePath) === target) {
+          if (entry.storage === 'folder') return entry;
+          if (!fallback) fallback = entry;
+        }
+      }
+      return fallback;
     },
     rename: function (id, name) {
       var map = load();

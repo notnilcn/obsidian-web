@@ -61,6 +61,14 @@ const MOBILE_SCRIPTS = [
   var __owShareLink = window.__owGithubRepo
     ? window.__owGithubRepo.parseShareLink(__owPath, location.search, location.hash)
     : null;
+  // '/on-this-device[/<path>]' — local folder or UNC network drive vault link
+  // (see storage/device-folder-link.js and openDeviceFolderLink below).
+  var __owIsDeviceRoute = window.__owDeviceFolderLink
+    ? window.__owDeviceFolderLink.isDeviceFolderRoute(__owPath)
+    : false;
+  var __owDeviceLink = window.__owDeviceFolderLink
+    ? window.__owDeviceFolderLink.parseDeviceFolderLink(__owPath, location.search)
+    : null;
 
   // ── מסך-פתיחה נייטיב — helpers (opfs-ux) ───────────────────────────────────
   // הנייטיב (`.mobile-vault-chooser-screen`) שומר בחירת-vault תחת
@@ -156,6 +164,10 @@ const MOBILE_SCRIPTS = [
     // would otherwise see an empty VAULT_ID and bounce to /starter.
     openGithubShareLink(__owShareLink);
     return;   // async from here — nothing else in this tick applies
+  } else if (__owIsDeviceRoute) {
+    // ── /on-this-device[/<path>] — local & UNC folder vault route ───────────
+    openDeviceFolderLink(__owDeviceLink);
+    return;   // async/UI from here — nothing else in this tick applies
   } else if (!VAULT_ID) {
     var sel = localStorage.getItem('mobile-selected-vault');
     var resumeId = sel ? (owNativeVaultIdFromValue(sel) || localStorage.getItem('obsidian-web:lastVaultId') || '') : '';
@@ -1543,6 +1555,370 @@ const MOBILE_SCRIPTS = [
     return btn;
   }
 
+  // ── /on-this-device[/<path>] — local & UNC folder vault route ─────────────
+  // Note: invoked from the top-level routing block before `return;`, so these
+  // helpers must not read top-level `var` declarations positioned below that
+  // block (e.g. `statusEl` or `OW_BLOCKED_FOLDER_HINT`).
+  function owDeviceCopyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).catch(function () {
+        return owDeviceLegacyCopy(text);
+      });
+    }
+    return owDeviceLegacyCopy(text);
+  }
+
+  function owDeviceLegacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  function owDeviceStopOverlaySpinner() {
+    var overlay = document.getElementById('ow-loading');
+    if (overlay) overlay.classList.add('ow-failed');
+    var st = document.getElementById('ow-status');
+    if (st) st.textContent = '';
+  }
+
+  function owDeviceOpenPickedDir(dir, name, normalizedPath, encodedNote, existing, readOnly) {
+    var vaultId;
+    if (existing) {
+      vaultId = existing.id;
+      if (window.__owLocalVaults && typeof window.__owLocalVaults.setDevicePath === 'function' && normalizedPath) {
+        window.__owLocalVaults.setDevicePath(vaultId, normalizedPath);
+      }
+    } else {
+      var createOpts = { type: 'folder' };
+      if (normalizedPath) createOpts.devicePath = normalizedPath;
+      var created = window.__owLocalVaults.create(name, createOpts);
+      vaultId = created.id;
+    }
+    try {
+      if (readOnly) sessionStorage.setItem('ow-folder-ro:' + vaultId, '1');
+      else sessionStorage.removeItem('ow-folder-ro:' + vaultId);
+    } catch (_) {}
+    return window.__owFolderHandles.saveHandle(vaultId, dir).then(function () {
+      location.replace(vaultUrl(vaultId, encodedNote || ''));
+    });
+  }
+
+  function showDeviceFolderEntryPrompt(rawPathname, rawSearch) {
+    owDeviceStopOverlaySpinner();
+    if (document.querySelector('.ow-device-folder-modal')) return;
+
+    var hasAttemptedPath = rawPathname && rawPathname !== '/on-this-device' && rawPathname !== '/on-this-device/';
+    if (!hasAttemptedPath && rawSearch) {
+      try {
+        hasAttemptedPath = !!(new URLSearchParams(rawSearch).get('path'));
+      } catch (_) {}
+    }
+
+    var container = document.createElement('div');
+    container.className = 'modal-container mod-dim ow-device-folder-modal';
+    container.setAttribute('data-ow-injected', 'device-folder');
+    container.style.zIndex = '100000';
+    container.innerHTML =
+      '<div class="modal-bg" style="opacity:0.85;"></div>' +
+      '<div class="modal" style="max-width:540px;">' +
+        '<div class="modal-close-button" data-ow-injected="device-folder"></div>' +
+        '<div class="modal-title">Open folder on this device</div>' +
+        '<div class="modal-content">' +
+          '<p style="margin-top:0;font-size:13px;line-height:1.5;color:var(--text-muted,#aaa);">' +
+            'Enter a local folder path or Windows UNC network share path (for example ' +
+            '<code>\\\\fileserver\\vaults\\team-notes</code> or <code>C:\\Users\\alice\\vault</code>).' +
+          '</p>' +
+          '<div class="setting-item">' +
+            '<div class="setting-item-info">' +
+              '<div class="setting-item-name">Folder path</div>' +
+              '<div class="setting-item-description">Local folder or <code>\\\\server\\share\\...</code> path.</div>' +
+            '</div>' +
+            '<div class="setting-item-control" style="flex:1.4;">' +
+              '<input type="text" class="ow-df-input" spellcheck="false" style="width:100%;" ' +
+                'placeholder="\\\\fileserver\\vaults\\team-notes"/>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ow-df-error" style="display:none;color:var(--text-error,#e05252);' +
+            'font-size:13px;margin:8px 0;line-height:1.5;"></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px;">' +
+            '<button class="ow-df-starter" data-ow-injected="device-folder">Choose another vault</button>' +
+            '<button class="ow-df-pick" data-ow-injected="device-folder" style="display:none;">Pick a folder directly</button>' +
+            '<button class="mod-cta ow-df-open" data-ow-injected="device-folder">Open path</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(container);
+
+    var inputEl = container.querySelector('.ow-df-input');
+    var errEl = container.querySelector('.ow-df-error');
+    var openBtn = container.querySelector('.ow-df-open');
+    var pickBtn = container.querySelector('.ow-df-pick');
+    var starterBtn = container.querySelector('.ow-df-starter');
+
+    function showError(msg) {
+      errEl.textContent = msg;
+      errEl.style.display = '';
+    }
+
+    if (hasAttemptedPath) {
+      showError(
+        'That folder link appears incomplete or invalid. For a network drive, include both server and share (e.g. \\\\fileserver\\share\\vault).'
+      );
+    }
+
+    if ('showDirectoryPicker' in window && window.__owLocalVaults && window.__owFolderHandles) {
+      pickBtn.style.display = '';
+      pickBtn.addEventListener('click', function () {
+        errEl.style.display = 'none';
+        var pickerPromise;
+        try {
+          pickerPromise = window.showDirectoryPicker({ mode: 'readwrite' });
+        } catch (syncErr) {
+          pickerPromise = Promise.reject(syncErr);
+        }
+        pickerPromise
+          .then(function (dir) {
+            var name = String((dir && dir.name) || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'Vault';
+            return owDeviceOpenPickedDir(dir, name, null, '', null, false);
+          })
+          .catch(function (e) {
+            if (isPickerCancel(e)) return;
+            showError((e && e.message) || String(e));
+          });
+      });
+    }
+
+    function submitPath() {
+      errEl.style.display = 'none';
+      if (!window.__owDeviceFolderLink) {
+        showError('Device folder helper not available.');
+        return;
+      }
+      var noteParam = '';
+      try { noteParam = new URLSearchParams(String(rawSearch || '')).get('note') || ''; } catch (_) {}
+      var targetUrl = window.__owDeviceFolderLink.buildDeviceFolderUrl(inputEl.value, noteParam);
+      if (!targetUrl) {
+        showError(
+          'Enter a valid folder path (e.g. \\\\fileserver\\share\\vault, C:\\Users\\alice\\vault, or /Users/alice/vault).'
+        );
+        return;
+      }
+      location.href = targetUrl;
+    }
+
+    openBtn.addEventListener('click', submitPath);
+    inputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitPath();
+      }
+    });
+
+    function goStarter() { location.href = '/starter'; }
+    starterBtn.addEventListener('click', goStarter);
+    container.querySelector('.modal-close-button').addEventListener('click', goStarter);
+    container.querySelector('.modal-bg').addEventListener('click', goStarter);
+    container.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') goStarter();
+    });
+    inputEl.focus();
+  }
+
+  function showDeviceFolderPrompt(link, existing) {
+    owDeviceStopOverlaySpinner();
+    if (document.querySelector('.ow-device-folder-modal')) return;
+
+    var canPickFolder = 'showDirectoryPicker' in window;
+    var container = document.createElement('div');
+    container.className = 'modal-container mod-dim ow-device-folder-modal';
+    container.setAttribute('data-ow-injected', 'device-folder');
+    container.style.zIndex = '100000';
+    container.innerHTML =
+      '<div class="modal-bg" style="opacity:0.85;"></div>' +
+      '<div class="modal" style="max-width:560px;">' +
+        '<div class="modal-close-button" data-ow-injected="device-folder"></div>' +
+        '<div class="modal-title ow-df-title"></div>' +
+        '<div class="modal-content">' +
+          '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">' +
+            '<code class="ow-df-path" style="flex:1;display:block;padding:8px 10px;border-radius:4px;' +
+              'background:var(--background-secondary,rgba(255,255,255,0.06));' +
+              'border:1px solid var(--background-modifier-border,rgba(255,255,255,0.14));' +
+              'font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
+              'overflow-wrap:anywhere;user-select:all;"></code>' +
+            '<button class="ow-df-copy" data-ow-injected="device-folder" style="white-space:nowrap;">Copy path</button>' +
+          '</div>' +
+          '<div class="ow-df-note" style="display:none;font-size:12px;color:var(--text-muted,#999);margin:-4px 0 12px;"></div>' +
+          '<p class="ow-df-explain" style="margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--text-muted,#bbb);"></p>' +
+          '<div class="ow-df-unc-tip" style="display:none;padding:10px 12px;border-radius:6px;margin-bottom:12px;' +
+            'background:rgba(127,109,242,0.12);border:1px solid rgba(127,109,242,0.35);font-size:13px;line-height:1.5;"></div>' +
+          '<div class="ow-df-unsupported" style="display:none;padding:10px 12px;border-radius:6px;margin-bottom:12px;' +
+            'background:rgba(224,82,82,0.12);border:1px solid rgba(224,82,82,0.35);color:var(--text-error,#e05252);' +
+            'font-size:13px;line-height:1.5;"></div>' +
+          '<div class="ow-df-msg" style="display:none;font-size:13px;margin:8px 0 12px;line-height:1.5;"></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px;">' +
+            '<button class="ow-df-starter" data-ow-injected="device-folder">Choose another vault</button>' +
+            '<button class="ow-df-ro" data-ow-injected="device-folder" style="display:none;">Open read-only</button>' +
+            '<button class="mod-cta ow-df-select" data-ow-injected="device-folder">Select folder</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(container);
+
+    var titleEl = container.querySelector('.ow-df-title');
+    var pathEl = container.querySelector('.ow-df-path');
+    var noteEl = container.querySelector('.ow-df-note');
+    var explainEl = container.querySelector('.ow-df-explain');
+    var uncTipEl = container.querySelector('.ow-df-unc-tip');
+    var unsupportedEl = container.querySelector('.ow-df-unsupported');
+    var msgEl = container.querySelector('.ow-df-msg');
+    var copyBtn = container.querySelector('.ow-df-copy');
+    var selectBtn = container.querySelector('.ow-df-select');
+    var roBtn = container.querySelector('.ow-df-ro');
+    var starterBtn = container.querySelector('.ow-df-starter');
+
+    titleEl.textContent = link.isUnc ? 'Open network folder' : 'Open folder on this device';
+    pathEl.textContent = link.displayPath;
+    if (link.note) {
+      noteEl.textContent = 'Target note: ' + link.note;
+      noteEl.style.display = '';
+    }
+    explainEl.textContent = existing
+      ? 'This folder was opened before, but its browser handle is missing or needs to be re-selected. ' +
+        'Browsers require a one-time folder selection for security; future visits to this URL will reconnect automatically.'
+      : 'Browsers require a one-time folder selection for security. Select this folder once and future visits to this URL will reconnect automatically.';
+
+    if (link.isUnc) {
+      uncTipEl.textContent =
+        'Network drive tip: click "Copy path", click "Select folder", then paste the path into the picker\'s address bar or Folder field and press Enter.';
+      uncTipEl.style.display = '';
+    }
+
+    function showMsg(text, isError) {
+      msgEl.textContent = text;
+      msgEl.style.color = isError ? 'var(--text-error,#e05252)' : 'var(--text-muted,#999)';
+      msgEl.style.display = '';
+    }
+
+    copyBtn.addEventListener('click', function () {
+      owDeviceCopyText(link.displayPath)
+        .then(function () {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(function () { copyBtn.textContent = 'Copy path'; }, 2000);
+        })
+        .catch(function () {
+          showMsg('Could not copy automatically — select the path box above and copy it manually.', false);
+        });
+    });
+
+    if (!canPickFolder) {
+      selectBtn.style.display = 'none';
+      roBtn.style.display = 'none';
+      unsupportedEl.textContent =
+        'This browser does not support opening local folders (File System Access API requires a Chromium browser such as Chrome or Edge).';
+      unsupportedEl.style.display = '';
+    } else {
+      if (link.isUnc) roBtn.style.display = '';
+
+      function pickWithMode(pickerMode, triggerBtn) {
+        msgEl.style.display = 'none';
+        var origLabel = triggerBtn.textContent;
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = 'Select folder in dialog…';
+
+        var pickerPromise;
+        try {
+          pickerPromise = window.showDirectoryPicker({ mode: pickerMode });
+        } catch (syncErr) {
+          pickerPromise = Promise.reject(syncErr);
+        }
+
+        pickerPromise
+          .then(function (dir) {
+            var pickedName = String((dir && dir.name) || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+            var vaultName = pickedName || link.name || 'Vault';
+            return owDeviceOpenPickedDir(
+              dir, vaultName, link.normalizedPath, link.encodedNote, existing, pickerMode === 'read'
+            );
+          })
+          .catch(function (e) {
+            triggerBtn.disabled = false;
+            triggerBtn.textContent = origLabel;
+            if (isPickerCancel(e)) {
+              showMsg(
+                link.isUnc
+                  ? 'Folder selection cancelled. Click "Copy path", click "Select folder", paste the path into the address bar or Folder field, and press Enter.'
+                  : 'Folder selection cancelled. Note: Chrome won\'t let a website pick Downloads, Desktop, or Documents themselves — choose a subfolder instead.',
+                false
+              );
+              return;
+            }
+            if (pickerMode === 'readwrite') {
+              roBtn.style.display = '';
+            }
+            showMsg(
+              ((e && e.message) || String(e)) +
+                (pickerMode === 'readwrite' ? ' Try "Open read-only" if this folder does not allow write access.' : ''),
+              true
+            );
+          });
+      }
+
+      selectBtn.addEventListener('click', function () { pickWithMode('readwrite', selectBtn); });
+      roBtn.addEventListener('click', function () { pickWithMode('read', roBtn); });
+    }
+
+    function goStarter() { location.href = '/starter'; }
+    starterBtn.addEventListener('click', goStarter);
+    container.querySelector('.modal-close-button').addEventListener('click', goStarter);
+    container.querySelector('.modal-bg').addEventListener('click', goStarter);
+    container.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') goStarter();
+    });
+  }
+
+  function openDeviceFolderLink(link) {
+    if (!window.__owLocalVaults || !window.__owFolderHandles) {
+      location.replace('/starter');
+      return;
+    }
+    if (!link) {
+      showDeviceFolderEntryPrompt(__owPath, location.search);
+      return;
+    }
+    var existing = window.__owLocalVaults.findByDevicePath(link.normalizedPath);
+    if (existing) {
+      if (existing.storage !== 'folder') {
+        location.replace(vaultUrl(existing.id, link.encodedNote));
+        return;
+      }
+      var st = document.getElementById('ow-status');
+      if (st) st.textContent = 'Opening ' + (existing.name || link.name) + '…';
+      window.__owFolderHandles.loadHandle(existing.id)
+        .then(function (handle) {
+          if (handle) {
+            location.replace(vaultUrl(existing.id, link.encodedNote));
+            return;
+          }
+          showDeviceFolderPrompt(link, existing);
+        })
+        .catch(function () {
+          showDeviceFolderPrompt(link, existing);
+        });
+      return;
+    }
+    showDeviceFolderPrompt(link, null);
+  }
+
   // Mounts the entry points on whichever screen is showing. MutationObserver
   // for the same reason every other injection in this file uses one: the
   // onboarding controller detaches and re-renders a fresh screen on each
@@ -1652,11 +2028,25 @@ const MOBILE_SCRIPTS = [
   // queryPermission comes back != 'granted' (typically: every fresh reload —
   // browsers don't persist FS Access permissions across sessions outside
   // installed PWAs, brief §9 Q2/v2). Renders a button inside the existing
-  // #ow-loading overlay; resolves with the requestPermission() result.
-  function showGrantScreen(handle) {
+  // #ow-loading overlay; resolves with { perm, readOnly }, falling back to
+  // 'read' permission if 'readwrite' is denied (e.g. read-only network shares).
+  function showGrantScreen(handle, devicePath) {
     return new Promise(function (resolve) {
       var overlay = document.getElementById('ow-loading');
+      if (overlay) overlay.classList.add('ow-failed');
       setStatus('Access to "' + handle.name + '" is needed to continue.');
+
+      var pathNote = null;
+      if (devicePath) {
+        pathNote = document.createElement('div');
+        pathNote.className = 'ow-grant-path';
+        pathNote.textContent = devicePath;
+        pathNote.style.cssText = 'font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
+          'color:rgba(255,255,255,0.65);background:rgba(255,255,255,0.06);padding:4px 10px;' +
+          'border-radius:4px;max-width:90vw;overflow-wrap:anywhere;text-align:center;';
+        (overlay || document.body).appendChild(pathNote);
+      }
+
       var btn = document.createElement('button');
       // §3.6: same `data-ow-injected` marking convention required of every
       // button this file injects (installCreateVaultInterceptor above skips
@@ -1673,14 +2063,28 @@ const MOBILE_SCRIPTS = [
       btn.onclick = async function () {
         btn.disabled = true;
         btn.textContent = 'Requesting…';
-        var perm;
+        var perm = 'denied';
+        var readOnly = false;
         try {
           perm = await handle.requestPermission({ mode: 'readwrite' });
         } catch (e) {
           perm = 'denied';
         }
+        if (perm !== 'granted') {
+          try {
+            var readPerm = await handle.requestPermission({ mode: 'read' });
+            if (readPerm === 'granted') {
+              perm = 'granted';
+              readOnly = true;
+            }
+          } catch (e2) {
+            perm = 'denied';
+          }
+        }
+        if (overlay) overlay.classList.remove('ow-failed');
         if (btn.parentNode) btn.parentNode.removeChild(btn);
-        resolve(perm);
+        if (pathNote && pathNote.parentNode) pathNote.parentNode.removeChild(pathNote);
+        resolve({ perm: perm, readOnly: readOnly });
       };
       (overlay || document.body).appendChild(btn);
     });
@@ -2099,6 +2503,31 @@ const MOBILE_SCRIPTS = [
     });
   }
 
+  function installDeviceFolderCommand() {
+    if (VAULT_TYPE !== 'folder' || !__owV || !__owV.devicePath || !window.__owDeviceFolderLink) return;
+    owWhenAppReady(function (app) {
+      if (!app.commands || typeof app.commands.addCommand !== 'function') return;
+      app.commands.addCommand({
+        id: 'obsidian-web:copy-device-folder-link',
+        name: 'Copy /on-this-device/ link',
+        callback: function () {
+          var activeFile = app.workspace && app.workspace.getActiveFile && app.workspace.getActiveFile();
+          var activeNote = (activeFile && activeFile.path) ? activeFile.path.replace(/\.md$/, '') : '';
+          var relUrl = window.__owDeviceFolderLink.buildDeviceFolderUrl(__owV.devicePath, activeNote);
+          if (!relUrl) return;
+          var fullUrl = location.origin + relUrl;
+          owDeviceCopyText(fullUrl)
+            .then(function () {
+              if (typeof window.Notice === 'function') new window.Notice('Copied link: ' + relUrl);
+            })
+            .catch(function () {
+              if (typeof window.Notice === 'function') new window.Notice(fullUrl);
+            });
+        },
+      });
+    });
+  }
+
   setStatus('Verifying vault...');
 
   // אמת שה-vault קיים: local → OPFS getDirectoryHandle (idempotent, אין
@@ -2117,9 +2546,28 @@ const MOBILE_SCRIPTS = [
       if (!window.__owFolderHandles) throw new Error('folder handle store not loaded');
       var h = await window.__owFolderHandles.loadHandle(VAULT_ID);
       if (!h) throw new Error('folder handle missing — re-open the folder');
-      var perm = await h.queryPermission({ mode: 'readwrite' });
-      if (perm !== 'granted') perm = await showGrantScreen(h);   // נתיב ראשי: כפתור → requestPermission (gesture)
+      var perm = 'prompt';
+      try { perm = await h.queryPermission({ mode: 'readwrite' }); } catch (_) {}
+      var readOnly = false;
+      if (perm !== 'granted') {
+        var preferReadOnly = false;
+        try { preferReadOnly = sessionStorage.getItem('ow-folder-ro:' + VAULT_ID) === '1'; } catch (_) {}
+        if (perm === 'denied' || preferReadOnly) {
+          var readPerm = 'denied';
+          try { readPerm = await h.queryPermission({ mode: 'read' }); } catch (_) {}
+          if (readPerm === 'granted') {
+            perm = 'granted';
+            readOnly = true;
+          }
+        }
+      }
+      if (perm !== 'granted') {
+        var grant = await showGrantScreen(h, __owV && __owV.devicePath);
+        perm = grant.perm;
+        readOnly = !!grant.readOnly;
+      }
       if (perm !== 'granted') throw new Error('Access not granted');
+      window.__owFolderReadOnly = readOnly;
       window.__owFolderRoot = h;                                 // רק אחרי granted
       return { isDirectory: true };
     })();
@@ -2231,7 +2679,7 @@ const MOBILE_SCRIPTS = [
       // checkout of their repo is exactly the wrong recovery.
       var seedStore = null;
       var isVaultEmptyForSeed = false;
-      if ((VAULT_TYPE === 'local' || VAULT_TYPE === 'folder') && window.__owOpfsStore) {
+      if (!window.__owFolderReadOnly && (VAULT_TYPE === 'local' || VAULT_TYPE === 'folder') && window.__owOpfsStore) {
         seedStore = window.__owOpfsStore.makeStore(VAULT_ID, { getRoot: folderGetRoot() });
         try {
           var rootListing = await seedStore.readdir({ path: '' });
@@ -2386,6 +2834,18 @@ const MOBILE_SCRIPTS = [
       // "Pull from GitHub" toolbar button — VAULT_TYPE guard is inside
       // installGithubPullTrigger itself (no-op for every other type).
       installGithubPullTrigger();
+
+      // Command palette entry to copy a shareable /on-this-device/ link when
+      // the vault is linked to a device/UNC path.
+      installDeviceFolderCommand();
+
+      if (window.__owFolderReadOnly) {
+        owWhenAppReady(function () {
+          if (typeof window.Notice === 'function') {
+            new window.Notice('Opened in read-only mode (folder does not allow write access).');
+          }
+        });
+      }
 
       // ── שם-כספת מוצג מה-registry (docs/plans/vault-name-display.md §2/§3) ──
       // לכספת OPFS (local/folder) עם רשומת-registry, __owV.name הוא השם

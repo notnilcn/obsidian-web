@@ -120,3 +120,72 @@ test('vaultPath(id) with no/empty name falls back to the id itself — two-arg s
   assert.equal(registry.vaultPath('abc123', ''), '/ow/abc123/abc123');
   assert.equal(registry.vaultPath('abc123', undefined), '/ow/abc123/abc123');
 });
+
+// ── devicePath, setDevicePath, findByDevicePath (/on-this-device/) ─────────
+
+test('create() persists optional devicePath and omits it when absent (backwards-compatible)', () => {
+  const registry = freshRegistry();
+  const plain = registry.create('Plain', { type: 'folder' });
+  assert.equal('devicePath' in plain, false);
+  assert.equal('devicePath' in registry.get(plain.id), false);
+
+  const linked = registry.create('Team Notes', {
+    type: 'folder',
+    devicePath: '\\\\fileserver\\vaults\\team-notes',
+  });
+  assert.equal(linked.devicePath, '\\\\fileserver\\vaults\\team-notes');
+  assert.equal(registry.get(linked.id).devicePath, '\\\\fileserver\\vaults\\team-notes');
+  assert.equal(registry.list().find((e) => e.id === linked.id).devicePath, '\\\\fileserver\\vaults\\team-notes');
+});
+
+test('setDevicePath() updates and clears devicePath, returning false for unknown ids', () => {
+  const registry = freshRegistry();
+  assert.equal(registry.setDevicePath('missing', '/Users/alice/vault'), false);
+
+  const v = registry.create('Notes', { type: 'folder' });
+  assert.equal(registry.setDevicePath(v.id, 'C:\\Users\\alice\\Notes'), true);
+  assert.equal(registry.get(v.id).devicePath, 'C:\\Users\\alice\\Notes');
+
+  assert.equal(registry.setDevicePath(v.id, ''), true);
+  assert.equal('devicePath' in registry.get(v.id), false);
+});
+
+test('findByDevicePath() matches UNC & Windows paths across slash direction, trailing slashes, and case', () => {
+  const registry = freshRegistry();
+  const unc = registry.create('Team Notes', {
+    type: 'folder',
+    devicePath: '\\\\FileServer\\Vaults\\Team-Notes\\',
+  });
+  const win = registry.create('Local Notes', {
+    type: 'folder',
+    devicePath: 'C:/Users/Alice/Vault/',
+  });
+  const posix = registry.create('Mac Notes', {
+    type: 'folder',
+    devicePath: '/Users/alice/Vault/',
+  });
+
+  assert.equal(registry.findByDevicePath('//fileserver/vaults/team-notes').id, unc.id);
+  assert.equal(registry.findByDevicePath('\\\\FILESERVER\\vaults\\TEAM-NOTES').id, unc.id);
+  assert.equal(registry.findByDevicePath('c:\\users\\alice\\vault').id, win.id);
+  assert.equal(registry.findByDevicePath('/Users/alice/Vault').id, posix.id);
+  assert.equal(registry.findByDevicePath('/users/alice/vault'), null);
+  assert.equal(registry.findByDevicePath(''), null);
+  assert.equal(registry.findByDevicePath('\\\\other\\share\\vault'), null);
+});
+
+test('findByDevicePath() prefers folder-backed entries over non-folder entries', () => {
+  const registry = freshRegistry();
+  registry.create('OPFS Copy', {
+    type: 'local',
+    devicePath: '\\\\fileserver\\vaults\\shared',
+  });
+  const folderEntry = registry.create('Folder Copy', {
+    type: 'folder',
+    devicePath: '\\\\fileserver\\vaults\\shared',
+  });
+
+  const found = registry.findByDevicePath('//fileserver/vaults/shared');
+  assert.equal(found.id, folderEntry.id);
+  assert.equal(found.storage, 'folder');
+});

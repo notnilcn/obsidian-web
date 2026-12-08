@@ -363,3 +363,33 @@ test('github/:owner/:repo route serves the mobile shell, bare and with a note pa
     assert.match(await response.text(), /shell/);
   }
 });
+
+test('on-this-device/* route serves the mobile shell for local and UNC folder deep links', async (t) => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'obsidian-web-'));
+  t.after(() => fsp.rm(tmp, { recursive: true, force: true }));
+
+  const clientMobilePath = path.join(tmp, 'client-mobile');
+  await fsp.mkdir(clientMobilePath);
+  await fsp.writeFile(path.join(clientMobilePath, 'index.html'), '<html><body>shell</body></html>');
+
+  const server = await startTestServer({
+    clientMobilePath,
+    obsidianPath: path.join(tmp, 'obsidian'),
+    registryPath: path.join(tmp, 'vaults.json'),
+    vaultPath: tmp,
+  });
+  t.after(server.close);
+
+  for (const route of [
+    '/on-this-device',
+    '/on-this-device?path=%5C%5Cfileserver%5Cvaults%5Cteam-notes',
+    '/on-this-device/C:/Users/alice/vault',
+    '/on-this-device///fileserver/vaults/team-notes',
+    '/on-this-device/%5C%5Cfileserver%5Cvaults%5Cteam-notes',
+    '/on-this-device/unc/fileserver/vaults/team-notes',
+  ]) {
+    const response = await fetch(server.baseUrl + route, { redirect: 'manual' });
+    assert.equal(response.status, 200, `route should serve the shell: ${route}`);
+    assert.match(await response.text(), /shell/);
+  }
+});
