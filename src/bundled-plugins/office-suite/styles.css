@@ -1,0 +1,5669 @@
+.docx-editor-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--background-primary);
+}
+
+.docx-editor-status {
+  padding: 2rem;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* Toolbar */
+.docx-editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  flex-wrap: wrap;
+  user-select: none;
+  z-index: 10;
+}
+
+.docx-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.docx-toolbar-btn {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 3px 7px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-normal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  line-height: 1;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.docx-toolbar-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.docx-toolbar-btn.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.docx-toolbar-btn.bold { font-weight: 700; }
+.docx-toolbar-btn.italic { font-style: italic; }
+.docx-toolbar-btn.underline { text-decoration: underline; }
+.docx-toolbar-btn.strike { text-decoration: line-through; }
+
+.docx-toolbar-select {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: var(--text-normal);
+  height: 26px;
+  cursor: pointer;
+  outline: none;
+}
+
+.docx-toolbar-select:focus,
+.docx-toolbar-select:hover {
+  border-color: var(--interactive-accent);
+}
+
+.docx-toolbar-color-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.docx-toolbar-color-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.docx-toolbar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--background-modifier-border);
+  margin: 0 4px;
+}
+
+.docx-toolbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docx-view-mode-toggle {
+  display: inline-flex;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.docx-view-mode-btn {
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.docx-view-mode-btn:hover {
+  color: var(--text-normal);
+}
+
+.docx-view-mode-btn.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.docx-save-indicator {
+  font-size: 11px;
+  color: var(--text-faint);
+  min-width: 45px;
+  text-align: right;
+}
+
+/* Editor Container */
+.docx-editor-host {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  justify-content: center;
+  background: var(--background-primary);
+  padding: 1.5rem 1rem 3rem 1rem;
+  transition: background 0.2s ease;
+  scrollbar-gutter: stable;
+}
+
+.ProseMirror {
+  background: transparent;
+  width: 100%;
+  max-width: 860px;
+  min-height: calc(100vh - 120px);
+  padding: 1.5rem 2rem;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  line-height: 1.6;
+  color: var(--text-normal);
+  box-sizing: border-box;
+}
+
+/* --- THEME MODES (Editing Preview Colors) --- */
+
+/* 1. Light Theme */
+.docx-theme-light.docx-editor-root,
+.docx-theme-light .docx-editor-host {
+  background: #ffffff;
+}
+.docx-theme-light .ProseMirror {
+  background: #ffffff;
+  color: #1a1a1a;
+  caret-color: #000000;
+  box-shadow: none;
+  border: none;
+}
+.docx-theme-light .ProseMirror h1,
+.docx-theme-light .ProseMirror h2,
+.docx-theme-light .ProseMirror h3,
+.docx-theme-light .ProseMirror h4,
+.docx-theme-light .ProseMirror h5,
+.docx-theme-light .ProseMirror h6 {
+  color: #111827;
+}
+.docx-theme-light .ProseMirror blockquote {
+  background: #f3f4f6;
+  color: #4b5563;
+  border-left-color: #2563eb;
+}
+.docx-theme-light .ProseMirror code {
+  background: #f3f4f6;
+  color: #111827;
+}
+.docx-theme-light .ProseMirror hr {
+  border-top-color: #e5e7eb;
+}
+.docx-theme-light .ProseMirror table {
+  border-color: #d1d5db;
+}
+.docx-theme-light .ProseMirror td,
+.docx-theme-light .ProseMirror th {
+  border-color: #d1d5db;
+  color: #111827;
+}
+.docx-theme-light .docx-page-break::before {
+  border-top-color: #d1d5db;
+}
+.docx-theme-light .docx-page-break-label {
+  background: #ffffff;
+  color: #6b7280;
+  border-color: #d1d5db;
+}
+
+/* 2. Dark Theme */
+.docx-theme-dark.docx-editor-root,
+.docx-theme-dark .docx-editor-host {
+  background: #1e1e1e;
+}
+.docx-theme-dark .ProseMirror {
+  background: #1e1e1e;
+  color: #e5e7eb;
+  caret-color: #ffffff;
+  box-shadow: none;
+  border: none;
+}
+.docx-theme-dark .ProseMirror h1,
+.docx-theme-dark .ProseMirror h2,
+.docx-theme-dark .ProseMirror h3,
+.docx-theme-dark .ProseMirror h4,
+.docx-theme-dark .ProseMirror h5,
+.docx-theme-dark .ProseMirror h6 {
+  color: #f3f4f6;
+}
+.docx-theme-dark .ProseMirror blockquote {
+  background: #262626;
+  color: #9ca3af;
+  border-left-color: #3b82f6;
+}
+.docx-theme-dark .ProseMirror code {
+  background: #262626;
+  color: #f3f4f6;
+}
+.docx-theme-dark .ProseMirror hr {
+  border-top-color: #374151;
+}
+.docx-theme-dark .ProseMirror table {
+  border-color: #374151;
+}
+.docx-theme-dark .ProseMirror td,
+.docx-theme-dark .ProseMirror th {
+  border-color: #374151;
+  color: #e5e7eb;
+}
+.docx-theme-dark .docx-page-break::before {
+  border-top-color: #4b5563;
+}
+.docx-theme-dark .docx-page-break-label {
+  background: #1e1e1e;
+  color: #9ca3af;
+  border-color: #4b5563;
+}
+
+/* ProseMirror Elements */
+.ProseMirror p {
+  margin: 0.4em 0;
+}
+
+.ProseMirror h1,
+.ProseMirror h2,
+.ProseMirror h3,
+.ProseMirror h4,
+.ProseMirror h5,
+.ProseMirror h6 {
+  margin-top: 1.2em;
+  margin-bottom: 0.4em;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.ProseMirror h1 { font-size: 1.9em; }
+.ProseMirror h2 { font-size: 1.5em; }
+.ProseMirror h3 { font-size: 1.25em; }
+.ProseMirror h4 { font-size: 1.1em; }
+
+.ProseMirror blockquote {
+  border-left: 3px solid var(--interactive-accent);
+  padding: 0.4em 1em;
+  margin: 0.8em 0;
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  border-radius: 0 4px 4px 0;
+}
+
+.ProseMirror code {
+  font-family: var(--font-monospace);
+  background: var(--background-secondary);
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+
+.ProseMirror hr {
+  border: none;
+  border-top: 1px solid var(--background-modifier-border);
+  margin: 1.5em 0;
+}
+
+.ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1.25em 0;
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.ProseMirror td,
+.ProseMirror th {
+  border: 1px solid var(--background-modifier-border);
+  padding: 8px 12px;
+  vertical-align: top;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.ProseMirror sub {
+  font-size: 0.75em;
+  vertical-align: sub;
+}
+
+.ProseMirror sup {
+  font-size: 0.75em;
+  vertical-align: super;
+}
+
+/* Page Break Element */
+.docx-page-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 3rem 0;
+  position: relative;
+  user-select: none;
+  page-break-before: always;
+}
+
+.docx-page-break::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 2px dashed var(--background-modifier-border, #9ca3af);
+}
+
+.docx-page-break-label {
+  position: relative;
+  background: var(--background-primary, #ffffff);
+  padding: 4px 16px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-muted, #6b7280);
+  border: 1px solid var(--background-modifier-border, #d1d5db);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+/* --- INTERACTIVE IMAGE CONTROLS --- */
+.docx-image-wrapper-outer {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  position: relative;
+  user-select: none;
+}
+
+.docx-image-container {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 4px;
+  line-height: 0;
+  transition: outline 0.15s ease, box-shadow 0.15s ease;
+}
+
+.docx-image-container.docx-image-align-left {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0.75rem 0;
+  width: 100%;
+}
+
+.docx-image-container.docx-image-align-center {
+  display: flex;
+  justify-content: center;
+  margin: 0.75rem auto;
+  width: 100%;
+}
+
+.docx-image-container.docx-image-align-right {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0.75rem 0;
+  width: 100%;
+}
+
+.docx-image-container.docx-image-align-inline {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 4px;
+}
+
+.docx-image-element {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  object-fit: contain;
+  cursor: pointer;
+}
+
+.docx-image-container.is-selected {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+}
+
+.docx-image-container.is-selected .docx-image-resize-handle {
+  display: block;
+}
+
+/* Resize Handles */
+.docx-image-resize-handle {
+  display: none;
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #2563eb;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  z-index: 10;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.docx-image-resize-handle.handle-nw {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+
+.docx-image-resize-handle.handle-ne {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+.docx-image-resize-handle.handle-se {
+  bottom: -5px;
+  right: -5px;
+  cursor: nwse-resize;
+}
+
+.docx-image-resize-handle.handle-sw {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+
+/* Dimension Badge */
+.docx-img-dimension-badge {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  background: rgba(17, 24, 39, 0.85);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 20;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  font-family: monospace;
+}
+
+/* Floating Image Toolbar */
+.docx-image-toolbar {
+  position: absolute;
+  top: -46px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1e1e1e;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  padding: 4px 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 50;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.docx-img-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.docx-img-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.2);
+  margin: 0 3px;
+}
+
+.docx-img-btn {
+  background: transparent;
+  border: none;
+  color: #d1d5db;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: all 0.12s ease;
+}
+
+.docx-img-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.docx-img-btn.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.docx-img-btn.docx-img-btn-danger:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+/* Table Actions Popup Menu */
+.docx-table-menu-modal {
+  position: absolute;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  border-radius: 6px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 100;
+  min-width: 160px;
+}
+
+.docx-table-menu-item {
+  background: transparent;
+  border: none;
+  padding: 5px 10px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+  color: var(--text-normal);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.docx-table-menu-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.docx-table-menu-item.danger {
+  color: var(--text-error, #e53e3e);
+}
+
+/* ==========================================================================
+   SPREADSHEET EDITOR (CSV & XLSX) STYLES
+   ========================================================================== */
+
+.sheet-editor-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--background-primary);
+  user-select: none;
+}
+
+/* --- Formula Bar --- */
+.sheet-formula-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--background-primary-alt, var(--background-secondary));
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: 13px;
+  height: 36px;
+  box-sizing: border-box;
+}
+
+.sheet-address-box {
+  width: 65px;
+  flex-shrink: 0;
+}
+
+.sheet-address-input {
+  width: 100%;
+  text-align: center;
+  font-weight: 600;
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  border-radius: 4px;
+  padding: 2px 4px;
+  color: var(--text-normal);
+}
+
+.sheet-fx-symbol {
+  font-style: italic;
+  font-weight: bold;
+  font-family: serif;
+  color: var(--text-muted);
+  font-size: 14px;
+  user-select: none;
+}
+
+.sheet-formula-input-wrap {
+  flex: 1;
+  display: flex;
+}
+
+.sheet-formula-input {
+  width: 100%;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-family: var(--font-interface);
+  font-size: 12px;
+  color: var(--text-normal);
+  outline: none;
+}
+
+.sheet-formula-input:focus {
+  border-color: var(--interactive-accent);
+}
+
+/* --- Interactive Grid --- */
+.sheet-grid-container {
+  flex: 1;
+  overflow: auto;
+  overflow-anchor: none;
+  position: relative;
+  background: var(--background-primary);
+  outline: none;
+}
+
+.sheet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  background: var(--background-primary);
+  font-size: 12px;
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+}
+
+/* Headers */
+.sheet-corner-header {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  background: var(--background-secondary);
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  width: 45px;
+  min-width: 45px;
+  height: 24px;
+  cursor: pointer;
+}
+
+.sheet-col-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--background-secondary);
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 0;
+  height: 24px;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.sheet-row-header {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background: var(--background-secondary);
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: center;
+  width: 45px;
+  min-width: 45px;
+  padding: 0;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+/* Header Resizers */
+.sheet-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 25;
+}
+
+.sheet-row-resizer {
+  position: absolute;
+  bottom: -3px;
+  left: 0;
+  width: 100%;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 15;
+}
+
+/* Grid Cells */
+.sheet-cell {
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 2px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  position: relative;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+.sheet-table td.sheet-cell-selected,
+.sheet-grid-container .sheet-cell-selected {
+  background: rgba(49, 130, 206, 0.15);
+}
+
+.sheet-table td.sheet-cell-active,
+.sheet-grid-container .sheet-cell-active {
+  outline: 2px solid #1a73e8;
+  outline-offset: -1px;
+  z-index: 5;
+}
+
+/* In-Cell Editor */
+.sheet-cell-editor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: inherit;
+  outline: 2px solid #1a73e8;
+  z-index: 10;
+  box-sizing: border-box;
+}
+
+/* --- Bottom Sheet Tab Bar --- */
+.sheet-tab-bar {
+  display: flex;
+  align-items: center;
+  background: var(--background-secondary);
+  border-top: 1px solid var(--background-modifier-border);
+  height: 32px;
+  padding: 0 8px;
+  gap: 4px;
+  box-sizing: border-box;
+}
+
+.sheet-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+
+.sheet-tab {
+  padding: 3px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.sheet-tab:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.sheet-tab.is-active {
+  background: var(--background-primary);
+  color: var(--interactive-accent);
+  font-weight: 600;
+  border-top: 2px solid var(--interactive-accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.sheet-add-tab-btn {
+  background: transparent;
+  border: none;
+  font-size: 16px;
+  font-weight: bold;
+  color: var(--text-muted);
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sheet-add-tab-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+/* --- SPREADSHEET THEME MODES --- */
+
+/* 1. Light Spreadsheet Theme */
+.sheet-theme-light.sheet-editor-root,
+.sheet-theme-light .sheet-editor-root {
+  background: #f8f9fa;
+}
+.sheet-theme-light .sheet-formula-bar {
+  background: #f1f3f4;
+  border-color: #dadce0;
+}
+.sheet-theme-light .sheet-address-input,
+.sheet-theme-light .sheet-formula-input {
+  background: #ffffff;
+  color: #202124;
+  caret-color: #000000;
+  border-color: #dadce0;
+}
+.sheet-theme-light .sheet-grid-container {
+  background: #f8f9fa;
+}
+.sheet-theme-light .sheet-table {
+  background: #ffffff;
+  color: #202124;
+}
+.sheet-theme-light .sheet-corner-header,
+.sheet-theme-light .sheet-col-header,
+.sheet-theme-light .sheet-row-header {
+  background: #f8f9fa;
+  color: #5f6368;
+  border-color: #e0e0e0;
+}
+.sheet-theme-light .sheet-cell {
+  border-color: #e0e0e0;
+  background: #ffffff;
+  color: #202124;
+}
+.sheet-theme-light .sheet-cell-editor {
+  background: #ffffff;
+  color: #202124;
+  caret-color: #000000;
+  outline-color: #1a73e8;
+}
+.sheet-theme-light .sheet-tab-bar {
+  background: #f1f3f4;
+  border-color: #dadce0;
+}
+.sheet-theme-light .sheet-tab {
+  color: #5f6368;
+}
+.sheet-theme-light .sheet-tab.is-active {
+  background: #ffffff;
+  color: #1a73e8;
+  border-top-color: #1a73e8;
+}
+
+/* 2. Dark Spreadsheet Theme */
+.sheet-theme-dark.sheet-editor-root,
+.sheet-theme-dark .sheet-editor-root {
+  background: #1e1e1e;
+}
+.sheet-theme-dark .sheet-formula-bar {
+  background: #252526;
+  border-color: #333333;
+}
+.sheet-theme-dark .sheet-address-input,
+.sheet-theme-dark .sheet-formula-input {
+  background: #1e1e1e;
+  color: #e0e0e0;
+  caret-color: #ffffff;
+  border-color: #3e3e42;
+}
+.sheet-theme-dark .sheet-grid-container {
+  background: #1e1e1e;
+}
+.sheet-theme-dark .sheet-table {
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.sheet-theme-dark .sheet-corner-header,
+.sheet-theme-dark .sheet-col-header,
+.sheet-theme-dark .sheet-row-header {
+  background: #2d2d2d;
+  color: #aaaaaa;
+  border-color: #3e3e42;
+}
+.sheet-theme-dark .sheet-cell {
+  border-color: #333333;
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.sheet-theme-dark .sheet-cell-editor {
+  background: #1e1e1e;
+  color: #e0e0e0;
+  caret-color: #ffffff;
+  outline-color: #569cd6;
+}
+.sheet-theme-dark .sheet-tab-bar {
+  background: #252526;
+  border-color: #333333;
+}
+.sheet-theme-dark .sheet-tab {
+  color: #aaaaaa;
+}
+.sheet-theme-dark .sheet-tab.is-active {
+  background: #1e1e1e;
+  color: #569cd6;
+  border-top-color: #569cd6;
+}
+
+/* --- VBA Macros panel (read-only), laid over the grid --- */
+.sheet-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-vba-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40; /* above the grid's sticky headers */
+  width: 340px;
+  max-width: 100%;
+  box-shadow: var(--shadow-l);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12px;
+}
+
+.sheet-vba-panel.is-hidden {
+  display: none;
+}
+
+.sheet-vba-resizer,
+.sheet-vba-list-resizer {
+  touch-action: none;
+}
+
+.sheet-vba-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.sheet-vba-list-resizer {
+  flex: 0 0 6px;
+  cursor: ns-resize;
+}
+
+.sheet-vba-resizer:hover,
+.sheet-vba-resizer:active,
+.sheet-vba-list-resizer:hover,
+.sheet-vba-list-resizer:active {
+  background: var(--interactive-accent);
+}
+
+.sheet-vba-list.is-hidden + .sheet-vba-error + .sheet-vba-empty + .sheet-vba-list-resizer {
+  display: none;
+}
+
+.sheet-vba-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.sheet-vba-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.sheet-vba-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.sheet-vba-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sheet-vba-close {
+  margin-left: auto;
+  padding: 0 4px;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sheet-vba-close:hover {
+  background: transparent;
+  color: var(--text-normal);
+}
+
+.sheet-vba-note {
+  padding: 4px 10px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.sheet-vba-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-vba-list {
+  flex: 0 0 auto;
+  max-height: 38%;
+  overflow-y: auto;
+  padding: 6px 6px 4px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.sheet-vba-group {
+  padding: 6px 6px 2px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.sheet-vba-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 8px;
+  border: none;
+  box-shadow: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sheet-vba-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.sheet-vba-item.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.sheet-vba-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-vba-item-lines {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.sheet-vba-item.is-active .sheet-vba-item-lines {
+  color: var(--text-on-accent);
+  opacity: 0.8;
+}
+
+.sheet-vba-code-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-vba-code-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.sheet-vba-code-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-vba-code-meta {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.sheet-vba-copy {
+  height: 22px;
+  padding: 1px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  box-shadow: none;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sheet-vba-copy:hover {
+  border-color: var(--interactive-accent);
+}
+
+.sheet-vba-code-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--background-primary);
+}
+
+.sheet-vba-code {
+  margin: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.sheet-vba-code-line {
+  display: block;
+  min-width: max-content;
+}
+
+.sheet-vba-code-line.is-selected {
+  background: rgba(255, 200, 0, 0.28);
+}
+
+.sheet-vba-ln {
+  display: inline-block;
+  width: 34px;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--text-faint);
+  user-select: none;
+  cursor: pointer;
+}
+
+.sheet-vba-src {
+  white-space: pre;
+}
+
+.sheet-vba-code-empty,
+.sheet-vba-empty,
+.sheet-vba-error {
+  padding: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sheet-vba-empty.is-hidden,
+.sheet-vba-error.is-hidden,
+.sheet-vba-list.is-hidden,
+.sheet-vba-code-pane.is-hidden,
+.sheet-vba-copy.is-hidden {
+  display: none;
+}
+
+.sheet-vba-chip {
+  gap: 5px;
+}
+
+.sheet-vba-chip-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.sheet-vba-chip.is-active .sheet-vba-chip-count {
+  background: rgba(255, 255, 255, 0.25);
+  color: var(--text-on-accent);
+}
+
+/* --- Universal Caret Color Overrides --- */
+.docx-theme-light .ProseMirror,
+.docx-theme-light input,
+.docx-theme-light textarea,
+.sheet-theme-light .sheet-cell-editor,
+.sheet-theme-light .sheet-formula-input,
+.sheet-theme-light .sheet-address-input,
+.workspace-leaf-content .docx-theme-light .ProseMirror,
+.workspace-leaf-content .sheet-theme-light .sheet-cell-editor {
+  caret-color: #000000;
+}
+
+.docx-theme-dark .ProseMirror,
+.docx-theme-dark input,
+.docx-theme-dark textarea,
+.sheet-theme-dark .sheet-cell-editor,
+.sheet-theme-dark .sheet-formula-input,
+.sheet-theme-dark .sheet-address-input,
+.workspace-leaf-content .docx-theme-dark .ProseMirror,
+.workspace-leaf-content .sheet-theme-dark .sheet-cell-editor {
+  caret-color: #ffffff;
+}
+
+/* --- Scrollbar Styling for Docx and Excel Editors --- */
+.docx-editor-host::-webkit-scrollbar,
+.sheet-grid-container::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  display: block;
+}
+
+.docx-editor-host::-webkit-scrollbar-track,
+.sheet-grid-container::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 5px;
+}
+
+.docx-theme-dark .docx-editor-host::-webkit-scrollbar-track,
+.sheet-theme-dark .sheet-grid-container::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.docx-editor-host::-webkit-scrollbar-thumb,
+.sheet-grid-container::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.docx-editor-host::-webkit-scrollbar-thumb:hover,
+.sheet-grid-container::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.48);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.docx-theme-dark .docx-editor-host::-webkit-scrollbar-thumb,
+.sheet-theme-dark .sheet-grid-container::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.docx-theme-dark .docx-editor-host::-webkit-scrollbar-thumb:hover,
+.sheet-theme-dark .sheet-grid-container::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.48);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ==========================================================================
+   PDF Editor Styles
+   ========================================================================== */
+
+.pdf-editor-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--background-primary);
+  user-select: none;
+}
+
+.pdf-editor-status {
+  padding: 3rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+/* Toolbar */
+.pdf-editor-toolbar-wrap {
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.pdf-editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  flex-wrap: wrap;
+  user-select: none;
+}
+
+.pdf-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pdf-toolbar-end-group {
+  margin-left: auto;
+}
+
+.pdf-toolbar-btn {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-normal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  line-height: 1;
+  transition: all 0.15s ease;
+}
+
+.pdf-toolbar-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-toolbar-btn.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--background-modifier-border);
+  margin: 0 4px;
+}
+
+.pdf-toolbar-select {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: var(--text-normal);
+  height: 28px;
+  cursor: pointer;
+}
+
+.pdf-toolbar-select:focus,
+.pdf-toolbar-select:hover {
+  border-color: var(--interactive-accent);
+}
+
+.pdf-toolbar-color-palette {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.pdf-toolbar-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.pdf-toolbar-swatch:hover {
+  transform: scale(1.15);
+}
+
+.pdf-toolbar-swatch.is-active {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
+  transform: scale(1.1);
+}
+
+.pdf-toolbar-page-wrap {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 2px;
+}
+
+.pdf-toolbar-page-input {
+  width: 44px;
+  height: 26px;
+  text-align: center;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-normal);
+  margin-right: 4px;
+}
+
+.pdf-toolbar-page-total {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pdf-toolbar-save-status {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 500;
+  margin-left: 6px;
+}
+
+.pdf-toolbar-save-status.is-saved {
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.pdf-toolbar-save-status.is-dirty {
+  color: #ea580c;
+  background: rgba(234, 88, 12, 0.12);
+}
+
+.pdf-toolbar-save-status.is-saving {
+  color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+
+.pdf-toolbar-manual-save-btn,
+.pdf-toolbar-autosave-btn {
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.pdf-toolbar-autosave-btn:not(.is-active) {
+  color: var(--text-muted);
+}
+
+/* Main Layout */
+.pdf-editor-main-container {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Sidebar */
+.pdf-sidebar-container {
+  width: 300px;
+  min-width: 240px;
+  max-width: 550px;
+  height: 100%;
+  border-right: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  transition: margin-left 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
+  z-index: 10;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.pdf-sidebar-container.is-hidden {
+  display: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.pdf-sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 12;
+  transition: background 0.15s ease;
+}
+
+.pdf-sidebar-resizer:hover,
+.pdf-sidebar-resizer:active {
+  background: var(--interactive-accent);
+}
+
+
+.pdf-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.pdf-sidebar-tabs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.pdf-sidebar-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.pdf-sidebar-tab:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pdf-sidebar-tab.is-active {
+  background: var(--background-primary);
+  color: var(--interactive-accent);
+  border-color: var(--background-modifier-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.pdf-sidebar-tab svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pdf-sidebar-tab-label {
+  font-size: 11px;
+}
+
+.pdf-sidebar-close-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  color: var(--text-muted);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.pdf-sidebar-close-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pdf-sidebar-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+/* ==================== Zotero Annotations View ==================== */
+
+.pdf-annot-view-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Search Row */
+.pdf-annot-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.pdf-annot-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.pdf-annot-search-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pdf-annot-search-input {
+  width: 100%;
+  height: 28px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 5px;
+  padding: 0 26px 0 26px;
+  font-size: 12px;
+  color: var(--text-normal);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pdf-annot-search-input:focus {
+  outline: none;
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.2);
+}
+
+.pdf-annot-search-clear {
+  position: absolute;
+  right: 6px;
+  cursor: pointer;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 3px;
+}
+
+.pdf-annot-search-clear:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.pdf-annot-search-clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Sort & Group Controls Bar */
+.pdf-annot-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 0;
+  gap: 6px;
+}
+
+.pdf-annot-sort-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+}
+
+.pdf-annot-sort-icon {
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+}
+
+.pdf-annot-sort-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pdf-annot-sort-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.pdf-annot-sort-select {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 3px 6px;
+  color: var(--text-normal);
+  cursor: pointer;
+  flex: 1;
+  max-width: 220px;
+}
+
+.pdf-annot-sort-select:focus {
+  outline: none;
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-dir-btn {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 4px 6px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-dir-btn:hover {
+  color: var(--text-normal);
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+
+.pdf-annot-dir-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Color Palette Quick Filter Row (Zotero Palette Selector) */
+.pdf-annot-color-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0 6px 0;
+  scrollbar-width: thin;
+}
+
+.pdf-annot-color-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.pdf-annot-color-pill:hover {
+  border-color: var(--text-muted);
+  color: var(--text-normal);
+}
+
+.pdf-annot-color-pill.is-active {
+  background: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  box-shadow: 0 1px 4px rgba(var(--interactive-accent-rgb), 0.25);
+}
+
+.pdf-annot-color-pill-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.pdf-annot-color-pill-dot.mod-all {
+  background: linear-gradient(135deg, #ffd400 0%, #ff6666 33%, #5fb236 66%, #2ea8e5 100%);
+}
+
+.pdf-annot-color-pill-text {
+  font-weight: 500;
+}
+
+.pdf-annot-color-pill-count {
+  font-size: 10px;
+  opacity: 0.8;
+  background: rgba(0, 0, 0, 0.08);
+  padding: 0 4px;
+  border-radius: 8px;
+}
+
+.pdf-annot-color-pill.is-active .pdf-annot-color-pill-count {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Type Filter Chips Row */
+.pdf-annot-type-filter-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pdf-annot-type-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.pdf-annot-type-chip:hover {
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-type-chip.is-active {
+  background: var(--background-modifier-hover);
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  font-weight: 600;
+}
+
+/* Actions & Count Summary Row */
+.pdf-annot-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px;
+  border-top: 1px solid var(--background-modifier-border);
+  margin-top: 2px;
+}
+
+.pdf-annot-count-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.pdf-annot-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--interactive-accent);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-export-btn:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-export-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Cards Container & Groupings */
+.pdf-annot-cards-container {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* Group Section Header (Sort by Color / Sort by Type) */
+.pdf-annot-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.pdf-annot-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.pdf-annot-group-header:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-group-header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pdf-annot-group-chevron {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.pdf-annot-group-chevron svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pdf-annot-group-color-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  flex-shrink: 0;
+}
+
+.pdf-annot-group-type-icon {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.pdf-annot-group-type-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pdf-annot-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.pdf-annot-group-color-name {
+  color: var(--text-normal);
+}
+
+.pdf-annot-group-sep {
+  color: var(--text-muted);
+}
+
+.pdf-annot-group-tag-name {
+  color: var(--interactive-accent);
+  font-weight: 500;
+}
+
+.pdf-annot-group-count {
+  font-size: 10px;
+  background: var(--background-modifier-hover);
+  padding: 1px 6px;
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.pdf-annot-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 6px;
+}
+
+/* ==================== 1:1 Zotero Annotation Card ==================== */
+
+.pdf-annot-card {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  /* Left accent color strip is dynamically assigned via inline style: borderLeft = 5px solid hex */
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: all 0.15s ease;
+  position: relative;
+}
+
+.pdf-annot-card:hover {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  transform: translateY(-1px);
+}
+
+.pdf-annot-card.is-selected {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.35);
+  background: var(--background-primary);
+}
+
+/* Card Header */
+.pdf-annot-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pdf-annot-card-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pdf-annot-card-type-icon {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.pdf-annot-card-type-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pdf-annot-card-tag-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  line-height: 1.3;
+}
+
+.pdf-annot-card-page-badge {
+  font-size: 10px;
+  background: var(--background-modifier-hover);
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-card-page-badge:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.pdf-annot-card-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pdf-annot-card-date {
+  font-size: 10px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.pdf-annot-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Card Action: Color Switcher Button */
+.pdf-annot-card-color-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+}
+
+.pdf-annot-card-color-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.pdf-annot-card-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  display: inline-block;
+}
+
+.pdf-annot-icon-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 3px;
+  color: var(--text-muted);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-icon-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pdf-annot-icon-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pdf-annot-icon-btn.mod-danger:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+/* Card Body: Quoted Text Block (Highlights & Underlines) */
+.pdf-annot-card-quote {
+  font-size: 12px;
+  color: var(--text-normal);
+  line-height: 1.45;
+  padding: 5px 8px;
+  border-left: 2.5px solid var(--interactive-accent);
+  border-radius: 3px;
+  background: rgba(var(--mono-rgb-100), 0.04);
+}
+
+.pdf-annot-card-quote.mod-highlight {
+  /* Subtle background tint set via inline style */
+}
+
+.pdf-annot-card-quote.mod-underline {
+  background: rgba(var(--mono-rgb-100), 0.03);
+}
+
+.pdf-annot-quote-mark {
+  font-family: Georgia, serif;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.pdf-annot-quote-text {
+  font-style: normal;
+}
+
+.pdf-annot-quote-text.mod-underlined {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pdf-annot-card-quote.mod-empty {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+/* Card Body: User Comment / Note */
+.pdf-annot-card-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--text-normal);
+  line-height: 1.4;
+}
+
+.pdf-annot-card-comment-icon {
+  color: var(--text-muted);
+  display: flex;
+  margin-top: 1px;
+}
+
+.pdf-annot-card-comment-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pdf-annot-card-comment-text {
+  flex: 1;
+}
+
+.pdf-annot-card-comment.mod-empty {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.pdf-annot-card-freetext-preview {
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+/* Card Body: Linked Obsidian Note */
+.pdf-annot-card-linked-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--interactive-accent);
+  background: rgba(var(--interactive-accent-rgb), 0.08);
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  width: fit-content;
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-card-linked-note:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.pdf-annot-link-icon svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pdf-annot-link-name {
+  font-weight: 500;
+}
+
+/* Empty State */
+.pdf-annot-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 32px 16px;
+  gap: 8px;
+}
+
+.pdf-annot-empty-icon {
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.pdf-annot-empty-icon svg {
+  width: 32px;
+  height: 32px;
+}
+
+.pdf-annot-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.pdf-annot-empty-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  max-width: 240px;
+}
+
+.pdf-annot-reset-filters-btn {
+  margin-top: 6px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--interactive-accent);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-reset-filters-btn:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-card-shape-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-normal);
+}
+
+.pdf-annot-card-shape-icon {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.pdf-annot-card-shape-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Quick Color Picker Popup */
+.pdf-annot-color-popup {
+  position: fixed;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  padding: 8px;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 200px;
+  max-width: 240px;
+}
+
+.pdf-annot-color-popup-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 2px 4px 4px 4px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.pdf-annot-color-popup-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.pdf-annot-color-popup-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.pdf-annot-color-popup-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.pdf-annot-color-popup-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  flex-shrink: 0;
+}
+
+.pdf-annot-color-popup-label-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-normal);
+}
+
+.pdf-annot-color-popup-name {
+  font-weight: 500;
+}
+
+.pdf-annot-color-popup-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* ==================== Outline (Table of Contents) Tab ==================== */
+
+.pdf-outline-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pdf-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pdf-outline-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-normal);
+  transition: background 0.15s ease;
+  user-select: none;
+}
+
+.pdf-outline-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.pdf-outline-item.is-active {
+  background: var(--background-modifier-hover);
+  color: var(--interactive-accent);
+  font-weight: 600;
+}
+
+.pdf-outline-caret {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+  width: 14px;
+}
+
+.pdf-outline-caret.is-leaf {
+  width: 14px;
+}
+
+.pdf-outline-caret svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pdf-outline-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-outline-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* ==================== Thumbnails Grid Tab ==================== */
+
+.pdf-thumbnail-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.pdf-thumbnail-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 2px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 6px;
+  background: var(--background-primary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  width: 90%;
+}
+
+.pdf-thumbnail-card:hover {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.pdf-thumbnail-card.is-active {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.35);
+}
+
+.pdf-thumbnail-canvas-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  background: #f8fafc;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.pdf-thumbnail-canvas {
+  max-width: 100%;
+  height: auto;
+}
+
+.pdf-thumbnail-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+.pdf-thumbnail-page-num {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.pdf-thumbnail-menu-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  border-radius: 3px;
+}
+
+.pdf-thumbnail-menu-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+/* Action Popup for Page actions */
+.pdf-thumb-action-popup {
+  position: fixed;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+  padding: 4px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 130px;
+}
+
+.pdf-thumb-action-item {
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 4px;
+  color: var(--text-normal);
+}
+
+.pdf-thumb-action-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.pdf-thumb-action-item.mod-danger {
+  color: #ef4444;
+}
+
+.pdf-thumb-action-item.mod-danger:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+
+/* Scroll Area & Page View */
+.pdf-pages-scroll-area {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 24px;
+  background: var(--background-primary-alt);
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  box-sizing: border-box;
+}
+
+.pdf-pages-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  margin: 0 auto;
+  margin-left: auto;
+  margin-right: auto;
+  width: fit-content;
+  min-width: min-content;
+  max-width: 100%;
+  transform-origin: 0 0;
+  box-sizing: border-box;
+}
+
+.pdf-pages-container.is-transforming {
+  will-change: transform;
+}
+
+.pdf-theme-light .pdf-pages-scroll-area {
+  background: var(--background-primary-alt);
+}
+
+.pdf-theme-light .pdf-page-view {
+  background: #ffffff;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
+}
+
+/* Sepia Theme */
+.pdf-theme-sepia .pdf-pages-scroll-area {
+  background: #ebe4d8;
+}
+
+.pdf-theme-sepia .pdf-page-view {
+  background: #fbf0da;
+  box-shadow: 0 4px 18px rgba(88, 64, 36, 0.18);
+}
+
+.pdf-theme-sepia .pdf-page-canvas {
+  filter: sepia(0.35) contrast(0.96) brightness(0.98);
+}
+
+.pdf-theme-sepia .pdf-text-layer ::selection,
+.pdf-theme-sepia .textLayer ::selection,
+.pdf-theme-sepia .pdf-text-layer ::-moz-selection,
+.pdf-theme-sepia .textLayer ::-moz-selection {
+  background: rgba(180, 130, 60, 0.38) !important;
+  color: transparent !important;
+}
+
+/* Dark Theme */
+.pdf-theme-dark .pdf-pages-scroll-area {
+  background: #18191c;
+}
+
+.pdf-theme-dark .pdf-page-view {
+  background: #202124;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
+}
+
+.pdf-theme-dark .pdf-page-canvas {
+  filter: invert(0.88) hue-rotate(180deg) contrast(0.95);
+}
+
+.pdf-theme-dark .pdf-text-layer ::selection,
+.pdf-theme-dark .textLayer ::selection,
+.pdf-theme-dark .pdf-text-layer ::-moz-selection,
+.pdf-theme-dark .textLayer ::-moz-selection {
+  background: rgba(46, 168, 229, 0.5) !important;
+  color: transparent !important;
+}
+
+.pdf-page-view {
+  position: relative;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  border-radius: 2px;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  margin-left: auto;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+.pdf-page-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+.pdf-text-layer,
+.textLayer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  line-height: 1;
+  opacity: 1;
+  z-index: 2;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  pointer-events: auto;
+  box-sizing: border-box;
+  -webkit-text-size-adjust: none;
+  -moz-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+
+.pdf-text-layer :is(span, br),
+.textLayer :is(span, br),
+.pdf-text-layer span,
+.textLayer span {
+  position: absolute;
+  color: transparent !important;
+  cursor: text !important;
+  transform-origin: 0% 0%;
+  white-space: pre;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+.pdf-text-layer span.markedContent,
+.textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+.pdf-text-layer .endOfContent,
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.pdf-text-layer .endOfContent.active,
+.textLayer .endOfContent.active {
+  top: 0 !important;
+}
+
+.pdf-text-layer ::selection,
+.textLayer ::selection {
+  background: rgba(30, 64, 175, 0.35) !important;
+  color: transparent !important;
+}
+
+.pdf-text-layer ::-moz-selection,
+.textLayer ::-moz-selection {
+  background: rgba(30, 64, 175, 0.35) !important;
+  color: transparent !important;
+}
+
+.pdf-text-layer br::selection,
+.textLayer br::selection,
+.pdf-text-layer br::-moz-selection,
+.textLayer br::-moz-selection {
+  background: transparent !important;
+}
+
+/* Annotation SVG Overlay */
+.pdf-annotation-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  overflow: visible;
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.pdf-annotation-overlay.is-drawing {
+  pointer-events: auto !important;
+}
+
+.pdf-page-view[data-active-tool="highlight"],
+.pdf-page-view[data-active-tool="underline"] {
+  cursor: text;
+}
+
+.pdf-page-view[data-active-tool="draw"],
+.pdf-page-view[data-active-tool="draw"] .pdf-annotation-overlay,
+.pdf-page-view[data-active-tool="square"],
+.pdf-page-view[data-active-tool="square"] .pdf-annotation-overlay,
+.pdf-page-view[data-active-tool="circle"],
+.pdf-page-view[data-active-tool="circle"] .pdf-annotation-overlay,
+.pdf-page-view[data-active-tool="line"],
+.pdf-page-view[data-active-tool="line"] .pdf-annotation-overlay {
+  cursor: crosshair;
+  touch-action: none !important;
+}
+
+.pdf-page-view[data-active-tool="draw"] .textLayer,
+.pdf-page-view[data-active-tool="square"] .textLayer,
+.pdf-page-view[data-active-tool="circle"] .textLayer,
+.pdf-page-view[data-active-tool="line"] .textLayer {
+  pointer-events: none !important;
+}
+
+.pdf-page-view[data-active-tool="draw"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="draw"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="draw"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="draw"] .pdf-annot-freetext-box,
+.pdf-page-view[data-active-tool="square"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="square"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="square"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="square"] .pdf-annot-freetext-box,
+.pdf-page-view[data-active-tool="circle"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="circle"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="circle"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="circle"] .pdf-annot-freetext-box,
+.pdf-page-view[data-active-tool="line"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="line"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="line"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="line"] .pdf-annot-freetext-box {
+  pointer-events: none !important;
+  cursor: crosshair !important;
+}
+
+.pdf-page-view[data-active-tool="highlight"],
+.pdf-page-view[data-active-tool="underline"],
+.pdf-page-view[data-active-tool="hand"] .pdf-text-layer,
+.pdf-page-view[data-active-tool="hand"] .textLayer,
+.pdf-page-view[data-active-tool="underline"] .pdf-text-layer,
+.pdf-page-view[data-active-tool="underline"] .textLayer {
+  cursor: text !important;
+}
+
+.pdf-page-view[data-active-tool="highlight"] .pdf-text-layer,
+.pdf-page-view[data-active-tool="highlight"] .textLayer {
+  cursor: crosshair !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.pdf-page-view[data-active-tool="highlight"] .pdf-annotation-overlay,
+.pdf-page-view[data-active-tool="underline"] .pdf-annotation-overlay {
+  cursor: text !important;
+  pointer-events: none !important;
+}
+
+.pdf-page-view[data-active-tool="highlight"] .pdf-annot-highlight-group,
+.pdf-page-view[data-active-tool="highlight"] .pdf-annot-underline-group,
+.pdf-page-view[data-active-tool="highlight"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="highlight"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="highlight"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="highlight"] .pdf-annot-freetext-box,
+.pdf-page-view[data-active-tool="underline"] .pdf-annot-highlight-group,
+.pdf-page-view[data-active-tool="underline"] .pdf-annot-underline-group,
+.pdf-page-view[data-active-tool="underline"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="underline"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="underline"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="underline"] .pdf-annot-freetext-box {
+  pointer-events: none !important;
+}
+
+.pdf-page-view[data-active-tool="highlight"] .pdf-text-layer ::selection,
+.pdf-page-view[data-active-tool="highlight"] .textLayer ::selection,
+.pdf-page-view[data-active-tool="highlight"] .pdf-text-layer ::-moz-selection,
+.pdf-page-view[data-active-tool="highlight"] .textLayer ::-moz-selection {
+  background: rgba(250, 204, 21, 0.45) !important;
+  color: transparent !important;
+}
+
+.pdf-page-view[data-active-tool="underline"] .pdf-text-layer ::selection,
+.pdf-page-view[data-active-tool="underline"] .textLayer ::selection,
+.pdf-page-view[data-active-tool="underline"] .pdf-text-layer ::-moz-selection,
+.pdf-page-view[data-active-tool="underline"] .textLayer ::-moz-selection {
+  background: rgba(59, 130, 246, 0.35) !important;
+  color: transparent !important;
+}
+
+.pdf-annot-pin-group {
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.pdf-annot-pin-group circle {
+  transition: r 0.15s ease, filter 0.15s ease, stroke-width 0.15s ease;
+}
+
+.pdf-annot-pin-group:hover circle {
+  r: 13.5px;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.45));
+}
+
+.pdf-annot-pin-group:active {
+  cursor: grabbing;
+}
+
+.pdf-annot-pin-group.is-selected {
+  filter: drop-shadow(0 0 4px var(--interactive-accent));
+}
+
+.pdf-annot-highlight-group {
+  cursor: text;
+  pointer-events: none;
+}
+
+.pdf-annot-highlight-group polygon,
+.pdf-annot-highlight-group rect {
+  pointer-events: none !important;
+  mix-blend-mode: multiply;
+  transition: fill-opacity 0.15s ease, stroke-opacity 0.15s ease;
+}
+
+.pdf-annot-highlight-group:hover polygon,
+.pdf-annot-highlight-group:hover rect {
+  fill-opacity: 0.50;
+  stroke-opacity: 0.50;
+}
+
+/* Underline Markup */
+.pdf-annot-underline-group {
+  cursor: text;
+  pointer-events: none;
+}
+
+.pdf-annot-underline-group line {
+  pointer-events: none !important;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+}
+
+.pdf-annot-underline-group:hover line:not([stroke="transparent"]) {
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.4));
+  opacity: 1;
+}
+
+.pdf-annot-underline-group.is-selected line:not([stroke="transparent"]) {
+  filter: drop-shadow(0 0 3px var(--interactive-accent));
+}
+
+/* Zotero Bookmark Ribbon Badge Indicator on Highlights/Underlines with notes */
+.pdf-annot-bookmark-badge {
+  cursor: pointer;
+  pointer-events: auto !important;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), filter 0.16s ease;
+  transform-origin: center top;
+  z-index: 5;
+}
+
+.pdf-annot-bookmark-badge:hover {
+  transform: scale(1.25);
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55));
+}
+
+.pdf-annot-shape-group {
+  cursor: default;
+  pointer-events: none;
+  transition: filter 0.15s ease;
+}
+
+.pdf-annot-ink-group {
+  cursor: inherit;
+  pointer-events: none !important;
+}
+
+/* Move Tool ("hand" / Select & Pan): allow selecting and dragging drawn shapes (rectangles, circles, lines) */
+.pdf-page-view[data-active-tool="hand"] .pdf-annot-shape-group {
+  cursor: move !important;
+  pointer-events: auto !important;
+}
+
+.pdf-page-view[data-active-tool="hand"] .pdf-annot-shape-group:hover {
+  filter: drop-shadow(0 0 2px var(--interactive-accent));
+}
+
+.pdf-page-view[data-active-tool="hand"] .pdf-annot-shape-group:active {
+  cursor: grabbing !important;
+}
+
+/* Eraser Tool: allow clicking shapes and ink to delete */
+.pdf-page-view[data-active-tool="eraser"] .pdf-annot-shape-group,
+.pdf-page-view[data-active-tool="eraser"] .pdf-annot-ink-group,
+.pdf-page-view[data-active-tool="eraser"] .pdf-annot-pin-group,
+.pdf-page-view[data-active-tool="eraser"] .pdf-annot-freetext-box {
+  cursor: pointer !important;
+  pointer-events: auto !important;
+}
+
+/* HTML-based FreeText Annotation Box Overlay */
+.pdf-html-annotation-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pdf-annot-freetext-box {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 4px;
+  border: 1px dashed transparent;
+  background: transparent;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  user-select: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  cursor: move;
+}
+
+.pdf-annot-freetext-box:hover {
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-freetext-box.is-selected {
+  border: 1.5px solid var(--interactive-accent);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+}
+
+.pdf-annot-freetext-box.is-editing {
+  border: 1.5px solid var(--interactive-accent);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.22);
+  user-select: text;
+  cursor: default;
+}
+
+/* Floating Action / Formatting Toolbar above text box */
+.pdf-annot-freetext-handle {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 3px 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  cursor: grab;
+  font-size: 11px;
+  user-select: none;
+  min-height: 24px;
+  z-index: 50;
+  white-space: nowrap;
+}
+
+/* Flip toolbar below box if placed near top edge */
+.pdf-annot-freetext-box.is-top-edge .pdf-annot-freetext-handle {
+  bottom: auto;
+  top: calc(100% + 5px);
+}
+
+.pdf-annot-freetext-box.is-selected .pdf-annot-freetext-handle,
+.pdf-annot-freetext-box.is-editing .pdf-annot-freetext-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pdf-annot-freetext-handle:active {
+  cursor: grabbing;
+}
+
+.pdf-annot-freetext-grip {
+  color: var(--text-muted);
+  font-weight: bold;
+  letter-spacing: -1px;
+  cursor: grab;
+  padding: 0 3px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.pdf-annot-freetext-format-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pdf-annot-freetext-btn {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  cursor: pointer;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  line-height: 1.3;
+  user-select: none;
+}
+
+.pdf-annot-freetext-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pdf-annot-freetext-btn.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.pdf-annot-freetext-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--background-modifier-border);
+  margin: 0 3px;
+  display: inline-block;
+}
+
+.pdf-annot-freetext-size-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-normal);
+  min-width: 16px;
+  text-align: center;
+  user-select: none;
+}
+
+.pdf-annot-freetext-color-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 1.5px solid rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease;
+  margin: 0 3px;
+  display: inline-block;
+}
+
+.pdf-annot-freetext-color-dot:hover {
+  transform: scale(1.3);
+}
+
+.pdf-annot-freetext-del {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: bold;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: 3px;
+  margin-left: 2px;
+}
+
+.pdf-annot-freetext-del:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.pdf-annot-freetext-content {
+  padding: 4px 6px;
+  min-height: 20px;
+  outline: none;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-text);
+  flex: 1;
+  cursor: move;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.pdf-annot-freetext-box.is-editing .pdf-annot-freetext-content {
+  cursor: text;
+  user-select: text;
+}
+
+.pdf-annot-freetext-content:empty::before {
+  content: attr(placeholder);
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+/* 8 Transform / Resize Handles for Text Box */
+.pdf-annot-resize-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--background-primary, #ffffff);
+  border: 1.5px solid var(--interactive-accent);
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  z-index: 20;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+  box-sizing: border-box;
+}
+
+.pdf-annot-freetext-box.is-selected .pdf-annot-resize-handle,
+.pdf-annot-freetext-box.is-editing .pdf-annot-resize-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pdf-annot-resize-handle:hover {
+  background: var(--interactive-accent);
+  transform: scale(1.25);
+}
+
+.pdf-annot-resize-nw {
+  top: -4px;
+  left: -4px;
+  cursor: nwse-resize;
+}
+
+.pdf-annot-resize-n {
+  top: -4px;
+  left: calc(50% - 4px);
+  cursor: ns-resize;
+}
+
+.pdf-annot-resize-ne {
+  top: -4px;
+  right: -4px;
+  cursor: nesw-resize;
+}
+
+.pdf-annot-resize-e {
+  top: calc(50% - 4px);
+  right: -4px;
+  cursor: ew-resize;
+}
+
+.pdf-annot-resize-se {
+  bottom: -4px;
+  right: -4px;
+  cursor: nwse-resize;
+}
+
+.pdf-annot-resize-s {
+  bottom: -4px;
+  left: calc(50% - 4px);
+  cursor: ns-resize;
+}
+
+.pdf-annot-resize-sw {
+  bottom: -4px;
+  left: -4px;
+  cursor: nesw-resize;
+}
+
+.pdf-annot-resize-w {
+  top: calc(50% - 4px);
+  left: -4px;
+  cursor: ew-resize;
+}
+
+/* Live drag-to-create preview rectangle */
+.pdf-annot-freetext-preview {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 1.5px dashed var(--interactive-accent);
+  background: rgba(var(--interactive-accent-rgb), 0.08);
+  pointer-events: none;
+  z-index: 25;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.pdf-annot-selection-handles rect {
+  pointer-events: none;
+  stroke: var(--interactive-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+/* Pulsing effect for focused annotation */
+@keyframes annot-pulse {
+  0% { transform: scale(1); filter: drop-shadow(0 0 0px var(--interactive-accent)); }
+  50% { transform: scale(1.3); filter: drop-shadow(0 0 10px var(--interactive-accent)); }
+  100% { transform: scale(1); filter: drop-shadow(0 0 0px var(--interactive-accent)); }
+}
+
+.is-pulsing {
+  animation: annot-pulse 0.8s ease-in-out infinite 2;
+}
+
+/* Floating Text Selection Action Bar */
+.pdf-selection-action-bar {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 20px;
+  padding: 3px 8px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.22);
+  z-index: 1000;
+  transition: opacity 0.12s ease;
+}
+
+.pdf-selection-colors {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 6px;
+  border-right: 1px solid var(--background-modifier-border);
+  margin-right: 2px;
+}
+
+.pdf-selection-color-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: transform 0.12s ease;
+}
+
+.pdf-selection-color-dot:hover {
+  transform: scale(1.25);
+}
+
+.pdf-selection-color-dot.is-active {
+  border-color: var(--interactive-accent);
+  transform: scale(1.15);
+}
+
+.pdf-selection-action-bar.is-hidden {
+  display: none;
+}
+
+.pdf-selection-action-btn {
+  background: transparent;
+  border: none;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text-normal);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.pdf-selection-action-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--interactive-accent);
+}
+
+/* Floating Sticky Note Popover */
+.pdf-note-popover {
+  position: fixed;
+  width: 320px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  z-index: 1005;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.pdf-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.pdf-popover-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-popover-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.pdf-popover-type {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.pdf-popover-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.pdf-popover-close-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.pdf-popover-close-btn:hover {
+  color: var(--text-normal);
+}
+
+.pdf-popover-quote-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--background-secondary-alt);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.pdf-popover-quote {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--text-normal);
+  line-height: 1.4;
+  user-select: text;
+  flex: 1;
+}
+
+.pdf-popover-copy-btn {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.pdf-popover-copy-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.pdf-popover-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pdf-popover-textarea {
+  width: 100%;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-normal);
+  background: var(--background-primary);
+  resize: vertical;
+  min-height: 60px;
+  font-family: inherit;
+  user-select: text;
+}
+
+.pdf-popover-textarea:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.pdf-popover-colors {
+  display: flex;
+  gap: 6px;
+}
+
+.pdf-popover-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 2px solid transparent;
+}
+
+.pdf-popover-swatch.is-selected {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
+}
+
+.pdf-popover-link-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.pdf-popover-link-header {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.pdf-popover-link-row {
+  display: flex;
+  gap: 4px;
+}
+
+.pdf-popover-link-input {
+  flex: 1;
+  height: 26px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--background-primary);
+}
+
+.pdf-popover-btn {
+  height: 26px;
+  font-size: 11px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  cursor: pointer;
+  color: var(--text-normal);
+}
+
+.pdf-popover-btn.mod-primary {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-popover-footer {
+  padding: 6px 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pdf-popover-delete-btn {
+  background: transparent;
+  border: none;
+  font-size: 11px;
+  color: #ef4444;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.pdf-popover-delete-btn:hover {
+  text-decoration: underline;
+}
+
+/* Citation Modal */
+.pdf-cite-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pdf-cite-preview-quote {
+  background: var(--background-secondary);
+  border-left: 3px solid var(--interactive-accent);
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.pdf-cite-preview-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  display: block;
+  margin-bottom: 2px;
+}
+
+.pdf-cite-preview-quote p {
+  font-size: 12px;
+  font-style: italic;
+  margin: 0;
+  color: var(--text-normal);
+}
+
+.pdf-cite-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.pdf-cite-item {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 10px;
+  background: var(--background-secondary-alt);
+}
+
+.pdf-cite-item-info h4 {
+  margin: 0 0 2px 0;
+  font-size: 13px;
+}
+
+.pdf-cite-item-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 0 0 6px 0;
+}
+
+.pdf-cite-text-block {
+  font-size: 11px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0 0 8px 0;
+}
+
+.pdf-cite-btn-row {
+  display: flex;
+  gap: 6px;
+}
+
+.pdf-cite-deeplink-box {
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pdf-cite-deeplink-box h4 {
+  margin: 0;
+  font-size: 12px;
+}
+
+.pdf-cite-deeplink-box code {
+  font-size: 11px;
+  color: var(--interactive-accent);
+}
+
+/* ==================== Zotero Color Scheme & Semantic Tagging Styles ==================== */
+
+/* Toolbar Scheme Selector Button */
+.pdf-toolbar-scheme-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 26px;
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  cursor: pointer;
+  margin: 0 2px;
+  transition: all 0.15s ease;
+}
+
+.pdf-toolbar-scheme-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-toolbar-scheme-label {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.pdf-toolbar-scheme-arrow {
+  font-size: 9px;
+  color: var(--text-muted);
+}
+
+/* Color Scheme Dropdown Popup */
+.pdf-scheme-dropdown-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 250px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  padding: 6px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pdf-scheme-dropdown-header {
+  padding: 4px 12px 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.pdf-scheme-dropdown-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+
+.pdf-scheme-dropdown-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.pdf-scheme-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-normal);
+  transition: background 0.15s ease;
+}
+
+.pdf-scheme-dropdown-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.pdf-scheme-dropdown-item.is-selected {
+  font-weight: 600;
+  color: var(--interactive-accent);
+}
+
+.pdf-scheme-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.pdf-scheme-item-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pdf-scheme-mini-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.pdf-scheme-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-scheme-item-check {
+  font-size: 12px;
+  color: var(--interactive-accent);
+  margin-left: 6px;
+}
+
+.pdf-scheme-dropdown-sep {
+  height: 1px;
+  background: var(--background-modifier-border);
+  margin: 4px 0;
+}
+
+.pdf-scheme-dropdown-action {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--text-normal);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.pdf-scheme-dropdown-action:hover {
+  background: var(--background-modifier-hover);
+  color: var(--interactive-accent);
+}
+
+/* Popover & Sidebar Semantic Tag Badges */
+.pdf-popover-tag-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid;
+  background: rgba(128, 128, 128, 0.12);
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.pdf-popover-tag-badge.is-hidden {
+  display: none;
+}
+
+.pdf-annot-card-tag-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid;
+  background: rgba(128, 128, 128, 0.1);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+/* Tag Filter Row in Sidebar */
+.pdf-annot-tag-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0;
+  margin-top: 2px;
+}
+
+.pdf-annot-tag-filter-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.pdf-annot-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: all 0.15s ease;
+}
+
+.pdf-annot-tag-pill:hover {
+  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+}
+
+.pdf-annot-tag-pill.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-annot-tag-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Color Scheme Modal */
+.pdf-color-scheme-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 4px;
+}
+
+.pdf-scheme-modal-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.pdf-scheme-modal-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.pdf-scheme-file-badge {
+  font-family: monospace;
+  background: var(--background-secondary-alt);
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--text-normal);
+}
+
+.pdf-scheme-import-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+
+.pdf-scheme-row-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+
+.pdf-scheme-select {
+  flex: 1;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  font-size: 12px;
+  padding: 0 6px;
+}
+
+.pdf-scheme-btn {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.pdf-scheme-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.pdf-scheme-btn.mod-cta {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+  font-weight: 500;
+}
+
+.pdf-scheme-colors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--background-primary);
+}
+
+.pdf-scheme-row-header {
+  display: grid;
+  grid-template-columns: 44px 120px 1fr 32px;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.pdf-scheme-color-row {
+  display: grid;
+  grid-template-columns: 44px 120px 1fr 32px;
+  gap: 8px;
+  align-items: center;
+}
+
+.pdf-scheme-swatch-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pdf-scheme-color-picker {
+  -webkit-appearance: none;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  width: 32px;
+  height: 28px;
+  cursor: pointer;
+  padding: 1px;
+  background: transparent;
+}
+
+.pdf-scheme-color-picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.pdf-scheme-color-picker::-webkit-color-swatch {
+  border: none;
+  border-radius: 3px;
+}
+
+.pdf-scheme-input {
+  height: 28px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+}
+
+.pdf-scheme-input:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.pdf-scheme-icon-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pdf-scheme-icon-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pdf-scheme-icon-btn.mod-danger:hover {
+  color: #ef4444;
+}
+
+.pdf-scheme-tools-row {
+  display: flex;
+  gap: 8px;
+}
+
+.pdf-scheme-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.pdf-scheme-footer-right {
+  display: flex;
+  gap: 8px;
+}
+
+/* Settings Tab Styling */
+.office-suite-settings-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.office-settings-section-header {
+  margin-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 12px;
+}
+
+.office-settings-section-header h3 {
+  margin: 0 0 4px 0;
+}
+
+.office-settings-profiles-container {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.office-profile-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease;
+}
+
+.office-profile-card.is-default-card {
+  border-color: var(--interactive-accent);
+}
+
+.office-profile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.office-profile-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-profile-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.office-profile-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  text-transform: uppercase;
+}
+
+.office-profile-badge.mod-default {
+  background: rgba(var(--interactive-accent-rgb), 0.15);
+  color: var(--interactive-accent);
+  border: 1px solid var(--interactive-accent);
+}
+
+.office-profile-badge.mod-builtin {
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+
+.office-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.office-profile-btn {
+  height: 26px;
+  font-size: 11px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.office-profile-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.office-profile-btn.mod-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.office-profile-btn.mod-danger:hover {
+  color: #ef4444;
+  border-color: #ef4444;
+}
+
+.office-profile-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.office-profile-swatches-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.office-profile-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.office-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.office-chip-label {
+  white-space: nowrap;
+}
+
+/* Profile Editor Inside Card */
+.office-profile-editor {
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-profile-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-profile-meta-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.office-profile-name-input {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  flex: 1;
+}
+
+.office-profile-table-header {
+  display: grid;
+  grid-template-columns: 44px 130px 1fr 32px;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  padding-top: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding-bottom: 4px;
+}
+
+.office-profile-rows-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.office-profile-color-row {
+  display: grid;
+  grid-template-columns: 44px 130px 1fr 32px;
+  gap: 8px;
+  align-items: center;
+}
+
+.col-swatch-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.office-color-picker {
+  -webkit-appearance: none;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  width: 32px;
+  height: 26px;
+  cursor: pointer;
+  padding: 1px;
+  background: transparent;
+}
+
+.office-color-picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.office-color-picker::-webkit-color-swatch {
+  border: none;
+  border-radius: 3px;
+}
+
+.office-profile-input {
+  height: 26px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--text-normal);
+  background: var(--background-primary);
+}
+
+.office-profile-input:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.office-icon-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.office-icon-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.office-icon-btn.mod-danger:hover {
+  color: #ef4444;
+}
+
+.office-profile-editor-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+
+/* ==========================================================================
+   POWERPOINT (PPTX) PRESENTATION VIEW & SLIDESHOW STYLING
+   ========================================================================== */
+
+.office-pptx-view-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  user-select: none;
+}
+
+/* --- Top Toolbar --- */
+.office-pptx-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 40px;
+}
+
+.office-pptx-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.office-pptx-toolbar-btn {
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-s);
+  padding: 4px 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  transition: all 0.15s ease;
+  height: 28px;
+}
+
+.office-pptx-toolbar-btn:hover:not(:disabled) {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.office-pptx-toolbar-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.office-pptx-toolbar-btn.is-active {
+  background-color: var(--background-modifier-active-hover);
+  color: var(--interactive-accent);
+}
+
+.office-pptx-toolbar-btn.mod-cta {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-weight: 500;
+  padding: 4px 10px;
+  gap: 6px;
+}
+
+.office-pptx-toolbar-btn.mod-cta:hover {
+  background-color: var(--interactive-accent-hover);
+}
+
+.office-pptx-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background-color: var(--background-modifier-border);
+  margin: 0 4px;
+}
+
+/* Slide Counter Input */
+.office-pptx-counter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.office-pptx-slide-input {
+  width: 44px;
+  height: 26px;
+  text-align: center;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 12px;
+  padding: 0 4px;
+  -moz-appearance: textfield;
+}
+
+.office-pptx-slide-input::-webkit-outer-spin-button,
+.office-pptx-slide-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.office-pptx-slide-input:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.office-pptx-total-slides {
+  color: var(--text-muted);
+  user-select: none;
+}
+
+/* Segmented View Mode */
+.office-pptx-mode-segment {
+  display: flex;
+  background-color: var(--background-modifier-form-field);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  padding: 2px;
+  gap: 2px;
+}
+
+.office-pptx-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.office-pptx-mode-btn:hover {
+  color: var(--text-normal);
+}
+
+.office-pptx-mode-btn.is-active {
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Dropdowns & Selects */
+.office-pptx-toolbar-select {
+  height: 26px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 12px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.office-pptx-toolbar-select:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.office-pptx-trans-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.office-pptx-search-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.office-pptx-search-input {
+  width: 130px;
+  height: 26px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 12px;
+  padding: 0 8px;
+}
+
+.office-pptx-search-input:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+  width: 160px;
+  transition: width 0.2s ease;
+}
+
+/* --- Main Body Workspace --- */
+.office-pptx-main-body {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+/* --- Left Sidebar (Thumbnails) --- */
+.office-pptx-sidebar-wrap {
+  width: 220px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--background-modifier-border);
+  background-color: var(--background-secondary);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 0.2s ease;
+}
+
+.office-pptx-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.office-pptx-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 6px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.office-pptx-sidebar-title {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+
+.office-pptx-sidebar-count {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.office-pptx-thumbnail-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.office-pptx-thumbnail-card {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  cursor: pointer;
+  position: relative;
+  transition: all 0.15s ease;
+}
+
+.office-pptx-thumbnail-card:hover {
+  border-color: var(--interactive-accent);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.office-pptx-thumbnail-card.is-active {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.35);
+  background-color: var(--background-primary-alt);
+}
+
+.office-pptx-thumbnail-card.is-match {
+  border-color: #eab308;
+  box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.4);
+}
+
+.office-pptx-thumbnail-num {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  background-color: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.office-pptx-thumbnail-card.is-active .office-pptx-thumbnail-num {
+  background-color: var(--interactive-accent);
+}
+
+.office-pptx-thumbnail-preview {
+  position: relative;
+  overflow: hidden;
+  margin: 0 auto;
+  background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--radius-s);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+}
+
+.office-pptx-thumbnail-preview .office-pptx-slide {
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+.office-pptx-thumbnail-info {
+  margin-top: 6px;
+  padding: 0 2px;
+}
+
+.office-pptx-thumbnail-title {
+  font-size: 11px;
+  color: var(--text-normal);
+  font-weight: 500;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- Center Stage Area --- */
+.office-pptx-center-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--background-primary-alt);
+}
+
+.office-pptx-stage-host {
+  flex: 1;
+  position: relative;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.office-pptx-stage-container {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: auto;
+}
+
+.office-pptx-stage-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.office-pptx-stage-inner.mode-scroll,
+.office-pptx-stage-inner.mode-grid {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow-y: auto;
+}
+
+.office-pptx-viewport-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.office-pptx-transition-host {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.16), 0 3px 10px rgba(0, 0, 0, 0.08);
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+/* --- Slide Container --- */
+.office-pptx-slide {
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  background-color: #ffffff;
+  background-size: cover;
+  background-position: center center;
+  user-select: text;
+  color: #000000;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.25;
+}
+
+.office-pptx-element {
+  position: absolute;
+  box-sizing: border-box;
+  transform-origin: center center;
+}
+
+.office-pptx-element.mod-valign-middle {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.office-pptx-element.mod-valign-bottom {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.office-pptx-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  pointer-events: none;
+}
+
+.office-pptx-text-content {
+  width: 100%;
+}
+
+.office-pptx-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.office-pptx-cell {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  vertical-align: top;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.office-pptx-cell.mod-valign-middle {
+  vertical-align: middle;
+}
+
+.office-pptx-cell.mod-valign-bottom {
+  vertical-align: bottom;
+}
+
+/* Slide Badge (Slide X of Y) */
+.office-pptx-slide-badge {
+  position: absolute;
+  bottom: 12px;
+  right: 16px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+}
+
+.office-pptx-slide-number-field {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hover Navigation Overlay Arrows */
+.office-pptx-nav-overlay {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 64px;
+  background-color: rgba(0, 0, 0, 0.25);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  cursor: pointer;
+  border-radius: 4px;
+  opacity: 0;
+  transition: all 0.2s ease;
+  z-index: 1000;
+}
+
+.office-pptx-viewport-wrapper:hover .office-pptx-nav-overlay {
+  opacity: 0.7;
+}
+
+.office-pptx-nav-overlay:hover {
+  opacity: 1 !important;
+  background-color: rgba(0, 0, 0, 0.65);
+  transform: translateY(-50%) scale(1.05);
+}
+
+.office-pptx-nav-overlay.nav-left {
+  left: -22px;
+}
+
+.office-pptx-nav-overlay.nav-right {
+  right: -22px;
+}
+
+/* --- TRANSITIONS ANIMATION ENGINE --- */
+@keyframes pptxAnimFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes pptxAnimFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pptx-trans-fade-out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation-name: pptxAnimFadeOut;
+  animation-fill-mode: forwards;
+  will-change: opacity;
+}
+.pptx-trans-fade-in {
+  position: relative;
+  animation-name: pptxAnimFadeIn;
+  animation-fill-mode: forwards;
+  will-change: opacity;
+}
+
+/* Push / Slide Animations */
+@keyframes pptxAnimPushLeftOut {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+@keyframes pptxAnimPushLeftIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes pptxAnimPushRightOut {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+@keyframes pptxAnimPushRightIn {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+.pptx-trans-push-out-l, .pptx-trans-push-out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation-name: pptxAnimPushLeftOut;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+.pptx-trans-push-in-l, .pptx-trans-push-in {
+  position: relative;
+  animation-name: pptxAnimPushLeftIn;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+.pptx-trans-push-out-r {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation-name: pptxAnimPushRightOut;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+.pptx-trans-push-in-r {
+  position: relative;
+  animation-name: pptxAnimPushRightIn;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
+/* Wipe Animations */
+@keyframes pptxAnimWipeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes pptxAnimWipeIn {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+.pptx-trans-wipe-out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation-name: pptxAnimWipeOut;
+  animation-fill-mode: forwards;
+}
+.pptx-trans-wipe-in {
+  position: relative;
+  animation-name: pptxAnimWipeIn;
+  animation-fill-mode: forwards;
+  will-change: clip-path;
+}
+
+/* Zoom Animations */
+@keyframes pptxAnimZoomOut {
+  from { transform: scale(1); opacity: 1; }
+  to { transform: scale(1.15); opacity: 0; }
+}
+@keyframes pptxAnimZoomIn {
+  from { transform: scale(0.85); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.pptx-trans-zoom-out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation-name: pptxAnimZoomOut;
+  animation-fill-mode: forwards;
+}
+.pptx-trans-zoom-in {
+  position: relative;
+  animation-name: pptxAnimZoomIn;
+  animation-fill-mode: forwards;
+}
+
+/* 3D Flip Animations */
+@keyframes pptxAnimFlipOut {
+  from { transform: perspective(1200px) rotateY(0deg); opacity: 1; }
+  to { transform: perspective(1200px) rotateY(90deg); opacity: 0; }
+}
+@keyframes pptxAnimFlipIn {
+  from { transform: perspective(1200px) rotateY(-90deg); opacity: 0; }
+  to { transform: perspective(1200px) rotateY(0deg); opacity: 1; }
+}
+.pptx-trans-flip-out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation-name: pptxAnimFlipOut;
+  animation-fill-mode: forwards;
+}
+.pptx-trans-flip-in {
+  position: relative;
+  animation-name: pptxAnimFlipIn;
+  animation-fill-mode: forwards;
+}
+
+/* --- Continuous Scroll View --- */
+.office-pptx-scroll-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  padding: 28px;
+}
+
+.office-pptx-scroll-card {
+  background-color: var(--background-primary);
+  border-radius: var(--radius-m);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  padding: 12px;
+  border: 1px solid var(--background-modifier-border);
+}
+
+.office-pptx-scroll-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+
+.office-pptx-scroll-num-badge {
+  font-size: 11px;
+  font-weight: bold;
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.office-pptx-scroll-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-normal);
+}
+
+/* --- Slide Sorter Grid View --- */
+.office-pptx-sorter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 20px;
+  padding: 24px;
+}
+
+.office-pptx-grid-card {
+  background-color: var(--background-secondary);
+  border: 2px solid transparent;
+  border-radius: var(--radius-m);
+  padding: 10px;
+  cursor: pointer;
+  position: relative;
+  transition: all 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-pptx-grid-card:hover {
+  border-color: var(--interactive-accent);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+  background-color: var(--background-primary);
+}
+
+.office-pptx-grid-card.is-active {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.35);
+  background-color: var(--background-primary);
+}
+
+.office-pptx-grid-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  background-color: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.office-pptx-grid-card.is-active .office-pptx-grid-badge {
+  background-color: var(--interactive-accent);
+}
+
+.office-pptx-grid-preview {
+  position: relative;
+  overflow: hidden;
+  margin: 0 auto;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--radius-s);
+  background-color: #ffffff;
+}
+
+.office-pptx-grid-preview .office-pptx-slide {
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+.office-pptx-grid-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+/* --- Speaker Notes Drawer --- */
+.office-pptx-notes-drawer {
+  border-top: 1px solid var(--background-modifier-border);
+  background-color: var(--background-secondary);
+  max-height: 200px;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.office-pptx-notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.office-pptx-notes-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.office-pptx-notes-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-normal);
+}
+
+.office-pptx-notes-line {
+  margin: 0 0 6px 0;
+}
+
+.office-pptx-notes-empty {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+/* --- Slideshow / Fullscreen Mode --- */
+.office-pptx-slideshow-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: #000000;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.office-pptx-slideshow-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.office-pptx-slideshow-stage .office-pptx-slide {
+  transform-origin: center center;
+}
+
+.office-pptx-blank-layer {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100001;
+  pointer-events: none;
+}
+
+.office-pptx-blank-layer.mod-black {
+  background-color: #000000;
+}
+
+.office-pptx-blank-layer.mod-white {
+  background-color: #ffffff;
+}
+
+.office-pptx-laser-dot {
+  display: none;
+  position: fixed;
+  width: 12px;
+  height: 12px;
+  background-color: #ef4444;
+  border-radius: 50%;
+  box-shadow: 0 0 10px #ef4444, 0 0 20px #ef4444;
+  pointer-events: none;
+  z-index: 100002;
+  transform: translate(-50%, -50%);
+}
+
+.office-pptx-slideshow-hud {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: rgba(24, 24, 27, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 30px;
+  padding: 6px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #ffffff;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  z-index: 100003;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+.office-pptx-slideshow-hud.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.office-pptx-hud-btn {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.office-pptx-hud-btn:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+.office-pptx-hud-btn.mod-exit:hover {
+  background-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.office-pptx-hud-counter {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.office-pptx-hud-timer {
+  font-family: monospace;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.office-pptx-hud-sep {
+  width: 1px;
+  height: 16px;
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+/* --- Dropdown Menu --- */
+.office-pptx-dropdown-menu {
+  position: fixed;
+  z-index: var(--layer-menu, 9999);
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+  padding: 4px;
+  min-width: 220px;
+}
+
+.office-pptx-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-s);
+  font-size: 13px;
+  color: var(--text-normal);
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.office-pptx-dropdown-item:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.office-pptx-dropdown-icon {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+/* --- PPTX CRUD, Selection & In-Place Editing --- */
+.office-pptx-element {
+  cursor: pointer;
+  transition: outline 0.1s ease, box-shadow 0.1s ease;
+}
+
+.office-pptx-element.is-selected {
+  outline: 2px solid var(--interactive-accent) !important;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px rgba(var(--interactive-accent-rgb), 0.25);
+}
+
+.office-pptx-element.is-editing {
+  outline: 2px dashed var(--interactive-accent) !important;
+  outline-offset: 2px;
+  background-color: rgba(var(--interactive-accent-rgb), 0.05);
+}
+
+.office-pptx-element.is-editing .office-pptx-text-content {
+  cursor: text;
+  user-select: text;
+  outline: none;
+}
+
+/* Toolbar Buttons Variants */
+.office-pptx-toolbar-btn.mod-danger:hover:not(:disabled) {
+  background-color: var(--background-modifier-error-hover);
+  color: var(--text-error);
+}
+
+/* Save Status Pill */
+.office-pptx-save-status {
+  font-size: 11px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  user-select: none;
+  cursor: pointer;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  transition: all 0.15s ease;
+}
+
+.office-pptx-save-status.is-saved {
+  color: var(--text-muted);
+}
+
+.office-pptx-save-status.is-unsaved {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.4);
+  background-color: rgba(245, 158, 11, 0.08);
+}
+
+.office-pptx-save-status.is-saving {
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  background-color: rgba(var(--interactive-accent-rgb), 0.08);
+}
+
+.office-pptx-save-status.is-error {
+  color: var(--text-error);
+  border-color: var(--text-error);
+  background-color: var(--background-modifier-error);
+}
+
+.office-pptx-save-icon {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+}
+
+/* Sidebar Header Controls */
+.office-pptx-sidebar-header-left {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.office-pptx-sidebar-add-btn {
+  width: 22px;
+  height: 22px;
+}
+
+/* Thumbnail Card Hover Action Buttons */
+.office-pptx-thumbnail-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  z-index: 20;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  padding: 2px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.office-pptx-thumbnail-card:hover .office-pptx-thumbnail-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.office-pptx-thumb-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: all 0.1s ease;
+}
+
+.office-pptx-thumb-btn:hover:not(:disabled) {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.office-pptx-thumb-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.office-pptx-thumb-btn.mod-danger:hover:not(:disabled) {
+  background-color: var(--background-modifier-error-hover);
+  color: var(--text-error);
+}
+
+/* Speaker Notes Editor Textarea */
+.office-pptx-notes-editor {
+  width: 100%;
+  height: 100%;
+  min-height: 90px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+  box-sizing: border-box;
+}
+
+.office-pptx-notes-editor:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.2);
+}
+
+.office-pptx-notes-host.is-hidden {
+  display: none !important;
+}
+
+/* Grabbing cursor during PDF annotation dragging */
+body.is-grabbing,
+body.is-grabbing .pdf-page-view,
+body.is-grabbing .pdf-annotation-overlay,
+body.is-grabbing .pdf-pages-scroll-area {
+  cursor: grabbing !important;
+}
+
+/* PDF Outline Styling */
+.pdf-outline-title.mod-bold {
+  font-weight: bold;
+}
+.pdf-outline-title.mod-italic {
+  font-style: italic;
+}
+
+/* PPTX Paragraphs & Bullets */
+.office-pptx-p {
+  margin: 0;
+  padding: 0;
+}
+.office-pptx-p.mod-bullet {
+  display: flex;
+  align-items: baseline;
+}
+.office-pptx-bullet {
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+/* PPTX Text Runs formatting */
+.office-pptx-run.mod-bold,
+.mod-bold {
+  font-weight: bold;
+}
+.office-pptx-run.mod-italic,
+.mod-italic {
+  font-style: italic;
+}
+.office-pptx-run.mod-underline,
+.mod-underline {
+  text-decoration: underline;
+}
+.office-pptx-run.mod-strikethrough,
+.mod-strikethrough {
+  text-decoration: line-through;
+}
+.office-pptx-run.mod-underline.mod-strikethrough,
+.mod-underline.mod-strikethrough {
+  text-decoration: underline line-through;
+}
+
+/* PPTX Shape Geometry */
+.mod-shape-roundrect {
+  border-radius: 8px;
+}
+.mod-shape-ellipse {
+  border-radius: 50%;
+}
+.mod-shape-triangle {
+  clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+}
+.mod-shape-diamond {
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+}
+.mod-shape-arrow {
+  clip-path: polygon(0% 25%, 65% 25%, 65% 0%, 100% 50%, 65% 100%, 65% 75%, 0% 75%);
+}
+.mod-shape-line {
+  border-top: none !important;
+  border-left: none !important;
+  border-right: none !important;
+  background-color: transparent !important;
+}
+
+/* --- Read-only mode --- */
+.docx-link-target {
+  background: rgba(255, 200, 0, 0.4);
+}
+
+.office-read-only .office-edit-only,
+.office-read-only .docx-editor-toolbar > :not(.docx-toolbar-right),
+.office-read-only .sheet-add-tab-btn,
+.office-read-only .sheet-col-resizer,
+.office-read-only .sheet-row-resizer,
+.office-read-only .docx-image-toolbar,
+.office-read-only .docx-image-resize-handle {
+  display: none !important;
+}
+
+.office-read-only .pdf-annot-freetext-box,
+.office-read-only .pdf-annot-freetext-box * {
+  pointer-events: none !important;
+}

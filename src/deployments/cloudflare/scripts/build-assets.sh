@@ -294,6 +294,13 @@ LAYOUT_VER="$LAYOUT_VER" LAYOUT_ENABLED="$LAYOUT_ENABLED" LS_VERSION="$LS_VERSIO
   fs.writeFileSync(process.env.OUT, JSON.stringify({plugins}));
 '
 
+# ── bundled community plugins → static /bundled-plugins/ ───────────────────
+echo "  building bundled-plugins/ (static)..."
+node "$MAIN_DIR/scripts/build-bundled-plugins.js" \
+  --src "$MAIN_DIR/src/bundled-plugins" \
+  --out "$PUBLIC_DIR/bundled-plugins" \
+  --config "$CONFIG_PATH"
+
 # ── _headers (demo profile only — docs/plans/demo-origin-split.md §4 Commit 6)
 # A branch-alias Pages deployment (demo.obsidian-online.pages.dev) gets
 # X-Robots-Tag: noindex injected automatically by Cloudflare (measured

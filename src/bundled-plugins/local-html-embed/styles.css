@@ -1,0 +1,6 @@
+/* Toggled from the plugin settings ("Hide embed header"). Driven by a body class
+   rather than inline styles so flipping the setting applies to embeds that are
+   already on screen, without re-rendering them. */
+body.local-html-embed-hide-header .local-html-embed-meta {
+  display: none;
+}

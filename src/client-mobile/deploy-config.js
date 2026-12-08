@@ -41,6 +41,7 @@
       'obsidian-livesync': { install: true, enabled: false },
       'obsidian-web-layout': { install: true, enabled: true }
     },
+    bundledPlugins: { enabled: true, overrides: {} },
     layout: { default: 'auto', threshold: 900 },
     demoVault: { enabled: false, id: '0000demo0000demo' },
     // Single-repository deployment (storage/github-repo.js defaultRepoUrl):

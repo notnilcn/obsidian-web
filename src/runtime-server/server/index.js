@@ -25,6 +25,7 @@ const createBootstrapRouter = require('./api/bootstrap');
 const { warmUpBootstrapCache } = require('./api/bootstrap');
 const createProxyRouter = require('./api/proxy');
 const createSystemPluginFilesRouter = require('./api/system-plugin-files');
+const createBundledPluginsRouter = require('./api/bundled-plugins');
 const attachWatchServer = require('./api/watch');
 const VaultRegistry = require('./vault-registry');
 
@@ -201,6 +202,7 @@ function createApp(appConfig = {}) {
   app.use('/api/fs', createFsRouter(vaultRegistry, appConfig.vaultPath));
   app.use('/api/electron', createElectronRouter(vaultRegistry, appConfig.vaultPath));
   app.use('/api', createSystemPluginFilesRouter());
+  app.use('/bundled-plugins', createBundledPluginsRouter(appConfig.projectRoot));
 
   app.locals.vaultRegistry = vaultRegistry;
   return app;
