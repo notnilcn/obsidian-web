@@ -150,10 +150,37 @@ ensure_login() {
   fi
 }
 
-ensure_vendor() {
-  if [[ ! -f $repo/vendor/obsidian-mobile/app.js ]]; then
-    die "vendor/obsidian-mobile/app.js is missing; run 'node scripts/update-obsidian-mobile.js' first (vendor/ is generated locally, never committed)"
+mobile_scripts() {
+  sed -n "/^const MOBILE_SCRIPTS = \[/,/^\];/s/.*'\(\/[^']*\)'.*/\1/p" "$repo/src/client-mobile/boot.js"
+}
+
+required_site_assets() {
+  local scripts
+  scripts=$(mobile_scripts)
+  if [[ -z $scripts ]]; then
+    die "could not read MOBILE_SCRIPTS from src/client-mobile/boot.js"
   fi
+  printf '%s\n' "$scripts"
+  printf '%s\n' \
+    /obsidian-mobile/native-bridge.js \
+    /obsidian-mobile/app.css \
+    /worker.js \
+    /client-mobile/boot.js
+}
+
+ensure_vendor() {
+  local assets asset rel
+  assets=$(required_site_assets)
+  while IFS= read -r asset; do
+    case "$asset" in
+      /obsidian-mobile/*) rel=${asset#/obsidian-mobile/} ;;
+      /worker.js) rel=worker.js ;;
+      *) continue ;;
+    esac
+    if [[ ! -f $repo/vendor/obsidian-mobile/$rel ]]; then
+      die "vendor/obsidian-mobile/$rel is missing; run 'node scripts/update-obsidian-mobile.js' first (vendor/ is generated locally, never committed)"
+    fi
+  done <<<"$assets"
 }
 
 # --- build -----------------------------------------------------------------
@@ -173,6 +200,17 @@ require_build() {
   if [[ ! -f $built/index.html ]]; then
     die "${built#"$repo"/}/index.html is missing; run tools/host.sh without --no-build first"
   fi
+}
+
+check_artifact() {
+  local assets asset rel
+  assets=$(required_site_assets)
+  while IFS= read -r asset; do
+    rel=${asset#/}
+    if [[ ! -s $built/$rel ]]; then
+      die "${built#"$repo"/}/$rel is missing or empty; run 'node scripts/update-obsidian-mobile.js' and rebuild"
+    fi
+  done <<<"$assets"
 }
 
 # Refuses to upload anything that is not the app (main) profile — the one
@@ -260,6 +298,7 @@ status() { curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$1" 2>/dev/nul
 # Prints one line per check; returns non-zero when anything failed.
 check_site() {
   local want=$1 problems=0 code body
+  local assets asset url probe ct ct_lc checked=0 asset_failures=0
   if [[ -n $want ]] && wait_build "$site_url/sw.js?b=$want" "$want"; then
     say "ok: $site_url serves build $want"
   elif [[ -n $want ]]; then
@@ -276,11 +315,33 @@ check_site() {
   body=$(curl -fsS --max-time 30 "$site_url/" 2>/dev/null || true)
   if [[ $code == 200 ]] &&
     grep -qF 'window.__owConfigInjected' <<<"$body" &&
-    ! grep -qF '"demoVault":{"enabled":true' <<<"$body"; then
+    ! grep -qF '"demoVault":{"enabled":true' <<<"$body" &&
+    ! grep -qF '"defaultRepo":{"enabled":true' <<<"$body"; then
     say "ok: $site_url serves the app profile"
   else
     say "FAIL: $site_url is not serving the app profile (HTTP ${code:-none})"
     problems=$((problems + 1))
+  fi
+
+  assets=$(required_site_assets)
+  while IFS= read -r asset; do
+    [[ -n $asset ]] || continue
+    checked=$((checked + 1))
+    url=$site_url$asset${want:+?b=$want}
+    probe=$(curl -sS -I -o /dev/null -w '%{http_code}\t%{content_type}' --max-time 30 "$url" 2>/dev/null || true)
+    probe=${probe//$'\r'/}
+    IFS=$'\t' read -r code ct <<<"$probe"
+    ct_lc=$(printf '%s' "$ct" | tr '[:upper:]' '[:lower:]')
+    if [[ $code != 200 ]] ||
+       { [[ $asset == *.js ]] && [[ $ct_lc != *javascript* ]]; } ||
+       { [[ $asset == *.css ]] && [[ $ct_lc != *text/css* ]]; }; then
+      say "FAIL: $site_url$asset returned HTTP ${code:-none} with Content-Type '${ct:-none}'"
+      problems=$((problems + 1))
+      asset_failures=$((asset_failures + 1))
+    fi
+  done <<<"$assets"
+  if ((asset_failures == 0)); then
+    say "ok: $site_url serves all $checked boot assets with valid MIME types"
   fi
   return $((problems > 0))
 }
@@ -320,6 +381,7 @@ else
   say "reusing the artifact in ${built#"$repo"/}"
 fi
 
+check_artifact
 guard_artifact
 
 build_id=$(read_build_id)

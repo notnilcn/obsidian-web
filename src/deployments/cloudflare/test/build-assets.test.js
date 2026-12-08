@@ -16,6 +16,7 @@
 
 import { expect, test } from 'bun:test';
 import { execSync } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -81,8 +82,10 @@ test('build-assets.sh: index.html gets window.__owBackend="none" + window.__owVe
 
   const version = JSON.parse(fs.readFileSync(VERSION_PATH, 'utf8')).version;
   const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
-  const demoHash = execSync('sha256sum ' + path.join(PUBLIC_DIR, 'example-vault.json'))
-    .toString()
+  const demoHash = crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(path.join(PUBLIC_DIR, 'example-vault.json')))
+    .digest('hex')
     .slice(0, 16);
 
   expect(html).not.toContain('<!-- OW_BACKEND_INJECT -->');
@@ -135,18 +138,22 @@ function runGuard(target) {
   return execSync(`bash scripts/guard-deploy-target.sh ${target}`, { cwd: CF_DIR, stdio: 'pipe', timeout: 120000 });
 }
 
-const BUILD_CMD = {
-  main: 'bash scripts/build-assets.sh',
-  demo: 'OW_PROFILE=demo bash scripts/build-assets.sh',
-  gdd: 'OW_PROFILE=gdd bash scripts/build-assets.sh',
-};
+function runBuild(profile) {
+  const env = { ...process.env };
+  if (!profile || profile === 'main') {
+    delete env.OW_PROFILE;
+  } else {
+    env.OW_PROFILE = profile;
+  }
+  return execSync('bash scripts/build-assets.sh', { cwd: CF_DIR, stdio: 'pipe', timeout: 120000, env });
+}
 
 for (const profile of ['main', 'demo', 'gdd']) {
   for (const target of ['main', 'demo', 'gdd']) {
     const shouldPass = profile === target;
 
     test(`guard-deploy-target.sh: a '${profile}' artifact ${shouldPass ? 'passes' : 'is blocked'} against the '${target}' target`, () => {
-      execSync(BUILD_CMD[profile], { cwd: CF_DIR, stdio: 'pipe', timeout: 120000 });
+      runBuild(profile);
 
       if (shouldPass) {
         expect(() => runGuard(target)).not.toThrow();
@@ -184,11 +191,34 @@ test('guard-deploy-target.sh: rejects an unknown/missing target argument', () =>
 // production target.
 
 test('build-assets.sh: _headers is written for the demo profile only, main profile has none', () => {
-  execSync('bash scripts/build-assets.sh', { cwd: CF_DIR, stdio: 'pipe', timeout: 120000 });
+  runBuild('main');
   expect(fs.existsSync(path.join(PUBLIC_DIR, '_headers'))).toBe(false);
 
-  execSync('OW_PROFILE=demo bash scripts/build-assets.sh', { cwd: CF_DIR, stdio: 'pipe', timeout: 120000 });
+  runBuild('demo');
   const headersPath = path.join(PUBLIC_DIR, '_headers');
   expect(fs.existsSync(headersPath)).toBe(true);
   expect(fs.readFileSync(headersPath, 'utf8')).toBe('/*\n  X-Robots-Tag: index, follow\n');
-});
+}, 120000);
+
+test('build-assets.sh: public output contains every boot asset in MOBILE_SCRIPTS plus bridge, CSS, and worker', () => {
+  execSync('bash scripts/build-assets.sh', { cwd: CF_DIR, stdio: 'pipe', timeout: 120000 });
+
+  const bootJs = fs.readFileSync(path.join(MAIN_DIR, 'src', 'client-mobile', 'boot.js'), 'utf8');
+  const mobileMatch = bootJs.match(/const MOBILE_SCRIPTS = \[([\s\S]*?)\];/);
+  expect(mobileMatch).toBeTruthy();
+  const mobileScripts = [...mobileMatch[1].matchAll(/'(\/[^']+)'/g)].map((m) => m[1]);
+  expect(mobileScripts.length).toBeGreaterThan(0);
+
+  const requiredAssets = [
+    ...mobileScripts,
+    '/obsidian-mobile/native-bridge.js',
+    '/obsidian-mobile/app.css',
+    '/worker.js',
+  ];
+
+  for (const asset of requiredAssets) {
+    const filePath = path.join(PUBLIC_DIR, asset.slice(1));
+    expect(fs.existsSync(filePath)).toBe(true);
+    expect(fs.statSync(filePath).size).toBeGreaterThan(0);
+  }
+}, 120000);

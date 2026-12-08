@@ -31,13 +31,33 @@ echo "obsidian-web CF — building assets (mobile)"
 echo "  main project : $MAIN_DIR"
 echo "  output       : $PUBLIC_DIR"
 
-# ── Verify vendor/obsidian-mobile/ exists ──────────────────────────────────
-if [[ ! -f "$MAIN_DIR/vendor/obsidian-mobile/app.js" ]]; then
-  echo ""
-  echo "ERROR: vendor/obsidian-mobile/ directory not found or incomplete."
-  echo "Run first: node $MAIN_DIR/scripts/update-obsidian-mobile.js"
-  exit 1
-fi
+# ── Verify vendor/obsidian-mobile/ exists and is complete ──────────────────
+for rel in \
+  app.js \
+  app.css \
+  native-bridge.js \
+  worker.js \
+  enhance.js \
+  i18n.js \
+  lib/codemirror/codemirror.js \
+  lib/codemirror/overlay.js \
+  lib/codemirror/markdown.js \
+  lib/codemirror/cm-addons.js \
+  lib/codemirror/vim.js \
+  lib/codemirror/meta.min.js \
+  lib/moment.min.js \
+  lib/pixi.min.js \
+  lib/i18next.min.js \
+  lib/scrypt.js \
+  lib/turndown.js
+do
+  if [[ ! -f "$MAIN_DIR/vendor/obsidian-mobile/$rel" ]]; then
+    echo ""
+    echo "ERROR: vendor/obsidian-mobile/$rel is missing (vendor/obsidian-mobile/ directory not found or incomplete)."
+    echo "Run first: node $MAIN_DIR/scripts/update-obsidian-mobile.js"
+    exit 1
+  fi
+done
 
 # ── deploy-config (docs/plans/deploy-config.md §3) — single source of truth
 # for which system plugins ship/are-enabled and for window.__owConfigInjected

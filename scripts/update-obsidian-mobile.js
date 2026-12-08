@@ -13,6 +13,7 @@
  * Usage:
  *   node scripts/update-obsidian-mobile.js
  *   node scripts/update-obsidian-mobile.js --version 1.12.7
+ *   node scripts/update-obsidian-mobile.js --version latest
  *   node scripts/update-obsidian-mobile.js --force
  *   node scripts/update-obsidian-mobile.js --no-cache
  */
@@ -23,7 +24,7 @@ const fsp = require('fs/promises');
 const https = require('https');
 const path = require('path');
 const { pipeline } = require('stream/promises');
-const { spawnSync } = require('child_process');
+const zlib = require('zlib');
 
 const { applyPatches } = require('./patch-obsidian-mobile');
 
@@ -32,6 +33,13 @@ const CACHE_DIR    = path.join(PROJECT_ROOT, '.tmp', 'cache', 'obsidian-releases
 const TARGET_DIR   = path.join(PROJECT_ROOT, 'vendor', 'obsidian-mobile');
 const GITHUB_API   = 'https://api.github.com/repos/obsidianmd/obsidian-releases/releases';
 const USER_AGENT   = 'obsidian-web-updater';
+
+// The vendored bundle is PINNED, not "latest": Obsidian 1.13 added a Capacitor
+// App.getInfo() `terms` acknowledgement for unrestricted distribution that this
+// host does not provide, so 1.13+ boots to a blank screen. See README
+// "Obsidian Version" and docs/plans/restructure/ROADMAP.md (decision 10).
+// Keep in sync with the generated src/client-mobile/obsidian-version.js.
+const PINNED_VERSION = '1.12.7';
 
 // Files to extract from the APK (ZIP path → target relative path).
 // All paths inside the APK are under assets/.
@@ -53,11 +61,31 @@ const EXTRACT_DIRS = [
   { apk: 'assets/public/lib/',  target: 'lib/'  },
 ];
 
-const REQUIRED_FILES = ['app.js', 'native-bridge.js', 'worker.js'];
+const REQUIRED_FILES = [
+  'app.js',
+  'app.css',
+  'native-bridge.js',
+  'worker.js',
+  'enhance.js',
+  'i18n.js',
+  'lib/codemirror/codemirror.js',
+  'lib/codemirror/overlay.js',
+  'lib/codemirror/markdown.js',
+  'lib/codemirror/cm-addons.js',
+  'lib/codemirror/vim.js',
+  'lib/codemirror/meta.min.js',
+  'lib/moment.min.js',
+  'lib/pixi.min.js',
+  'lib/i18next.min.js',
+  'lib/scrypt.js',
+  'lib/turndown.js',
+];
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 function parseArgs(argv) {
+  // version: null means the pinned supported release (PINNED_VERSION); the
+  // literal string "latest" is the explicit opt-in to the newest release.
   const opts = { version: null, force: false, keepCache: true };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -165,67 +193,133 @@ async function downloadFile(asset, destination, force) {
 
 // ── APK extraction ────────────────────────────────────────────────────────────
 
-async function extractApk(apkPath, tmpDir, targetDir) {
-  await fsp.mkdir(tmpDir, { recursive: true });
+function safeJoin(root, relativePath) {
+  const resolvedRoot = path.resolve(root);
+  const resolved = path.resolve(resolvedRoot, relativePath);
+  if (!resolved.startsWith(`${resolvedRoot}${path.sep}`)) {
+    throw new Error(`Refusing to extract path outside target directory: ${relativePath}`);
+  }
+  return resolved;
+}
 
-  // Build list of paths to extract from the APK
-  const apkPaths = [
-    ...Object.keys(EXTRACT_MAP),
-    ...EXTRACT_DIRS.map(d => d.apk + '*'),  // unzip supports wildcards
-  ];
+function findEocdOffset(buf) {
+  const minOffset = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buf.length) return i;
+    }
+  }
+  throw new Error('Invalid APK/ZIP archive: End of Central Directory record not found');
+}
 
+function matchExtractTarget(entryName) {
+  if (Object.prototype.hasOwnProperty.call(EXTRACT_MAP, entryName)) {
+    return { destRel: EXTRACT_MAP[entryName], mapKey: entryName, dirApk: null };
+  }
+  for (const dir of EXTRACT_DIRS) {
+    if (entryName.startsWith(dir.apk)) {
+      return {
+        destRel: dir.target + entryName.slice(dir.apk.length),
+        mapKey: null,
+        dirApk: dir.apk,
+      };
+    }
+  }
+  return null;
+}
+
+async function extractApk(apkPath, targetDir) {
   console.log('  Extracting from APK…');
-  const result = spawnSync('unzip', [
-    '-o',           // overwrite without prompting
-    apkPath,
-    ...apkPaths,
-    '-d', tmpDir,
-  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const buf = await fsp.readFile(apkPath);
+  const eocd = findEocdOffset(buf);
 
-  if (result.status !== 0 && result.status !== 1) {
-    // unzip exits 1 when some files not found but still extracts what it can
-    throw new Error(`unzip failed (exit ${result.status}): ${result.stderr?.toString().slice(0, 300)}`);
+  const cdCount = buf.readUInt16LE(eocd + 10);
+  const cdOffset = buf.readUInt32LE(eocd + 16);
+  if (cdCount === 0xffff || cdOffset === 0xffffffff) {
+    throw new Error('ZIP64 APKs are not supported');
   }
 
-  // Copy individual files
+  const fileSizes = new Map();
+  const dirCounts = new Map(EXTRACT_DIRS.map(d => [d.apk, 0]));
+  const ensuredDirs = new Set();
+
+  let pos = cdOffset;
+  for (let i = 0; i < cdCount; i++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error(`Invalid ZIP central directory header at offset ${pos}`);
+    }
+    const method = buf.readUInt16LE(pos + 10);
+    const compressedSize = buf.readUInt32LE(pos + 20);
+    const uncompressedSize = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localHeaderOffset = buf.readUInt32LE(pos + 42);
+    if (pos + 46 + nameLen > buf.length) {
+      throw new Error(`Truncated ZIP central directory entry at offset ${pos}`);
+    }
+    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (name.endsWith('/')) continue;
+    const matched = matchExtractTarget(name);
+    if (!matched) continue;
+
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`Invalid ZIP local file header for ${name}`);
+    }
+    const lfNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const lfExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lfNameLen + lfExtraLen;
+    if (dataStart + compressedSize > buf.length) {
+      throw new Error(`Truncated ZIP entry data for ${name}`);
+    }
+
+    const raw = buf.subarray(dataStart, dataStart + compressedSize);
+    let data;
+    if (method === 0) {
+      data = raw;
+    } else if (method === 8) {
+      data = zlib.inflateRawSync(raw);
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${method} for ${name}`);
+    }
+    if (data.length !== uncompressedSize) {
+      throw new Error(`Size mismatch extracting ${name}: expected ${uncompressedSize}, got ${data.length}`);
+    }
+
+    const dest = safeJoin(targetDir, matched.destRel);
+    const parent = path.dirname(dest);
+    if (!ensuredDirs.has(parent)) {
+      await fsp.mkdir(parent, { recursive: true });
+      ensuredDirs.add(parent);
+    }
+    await fsp.writeFile(dest, data);
+
+    if (matched.mapKey) {
+      fileSizes.set(matched.mapKey, data.length);
+    } else if (matched.dirApk) {
+      dirCounts.set(matched.dirApk, dirCounts.get(matched.dirApk) + 1);
+    }
+  }
+
   for (const [apkRelPath, targetRelPath] of Object.entries(EXTRACT_MAP)) {
-    const src  = path.join(tmpDir, apkRelPath);
-    const dest = path.join(targetDir, targetRelPath);
-    if (!await fileExists(src)) {
+    const size = fileSizes.get(apkRelPath);
+    if (size === undefined) {
       console.warn(`  Warning: ${apkRelPath} not found in APK`);
       continue;
     }
-    await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.copyFile(src, dest);
-    const stat = await fsp.stat(dest);
-    console.log(`  ${targetRelPath.padEnd(25)} ${(stat.size / 1024).toFixed(0)} KB`);
+    console.log(`  ${targetRelPath.padEnd(25)} ${(size / 1024).toFixed(0)} KB`);
   }
 
-  // Copy directories
   for (const { apk, target } of EXTRACT_DIRS) {
-    const srcDir  = path.join(tmpDir, apk);
-    const destDir = path.join(targetDir, target);
-    if (!await fileExists(srcDir)) {
+    const count = dirCounts.get(apk) || 0;
+    if (count === 0) {
       console.warn(`  Warning: directory ${apk} not found in APK`);
       continue;
     }
-    await fsp.mkdir(destDir, { recursive: true });
-    await copyDirRecursive(srcDir, destDir);
-    console.log(`  ${target.padEnd(25)} (directory)`);
-  }
-}
-
-async function copyDirRecursive(src, dest) {
-  const entries = await fsp.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    const srcPath  = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      await fsp.mkdir(destPath, { recursive: true });
-      await copyDirRecursive(srcPath, destPath);
-    } else {
-      await fsp.copyFile(srcPath, destPath);
-    }
+    console.log(`  ${target.padEnd(25)} (${count} files)`);
   }
 }
 
@@ -246,7 +340,8 @@ async function main() {
       'Usage: node scripts/update-obsidian-mobile.js [options]',
       '',
       'Options:',
-      '  --version <ver>  Specific version, e.g. 1.12.7 (default: latest)',
+      '  --version <ver>  Obsidian version to vendor (default: 1.12.7, the supported pin)',
+      '                   Pass "latest" to vendor the newest release (unsupported)',
       '  --force          Re-download even if APK is cached',
       '  --no-cache       Delete downloaded APK after extraction',
       '  -h, --help       Show this help',
@@ -254,9 +349,13 @@ async function main() {
     return;
   }
 
-  // 1. Fetch release metadata
-  console.log(opts.version ? `Fetching release ${opts.version}…` : 'Fetching latest release…');
-  const release = await fetchRelease(opts.version);
+  // 1. Fetch release metadata. A plain run reproduces the tested pin; only an
+  // explicit `--version latest` follows GitHub's newest release.
+  const requestedVersion =
+    opts.version === 'latest' ? null : (opts.version || PINNED_VERSION);
+
+  console.log(requestedVersion ? `Fetching release ${requestedVersion}…` : 'Fetching latest release…');
+  const release = await fetchRelease(requestedVersion);
   const version = release.tag_name.replace(/^v/, '');
   console.log(`Release: ${release.tag_name}`);
 
@@ -264,9 +363,10 @@ async function main() {
   // (see docs/plans/electron-shim-foundation.md §3.0) — it's a resolved,
   // concrete version string either way (an explicit --version, or whatever
   // "latest" resolved to), so there is no reason to wait for extraction.
-  // This is a TRACKED file — running this script (default: --version omitted
-  // → "latest") silently overwrites it with whatever is newest on a plain
-  // re-run, which is intentional but must never be quiet about it.
+  // This is a TRACKED file. A plain re-run is pinned (PINNED_VERSION), so it
+  // reproduces the supported, tested bundle instead of silently jumping to a
+  // newer Obsidian that cannot boot here. `--version latest` is the explicit
+  // opt-in that overwrites it with whatever is newest.
   const versionFilePath = path.join(PROJECT_ROOT, 'src', 'client-mobile', 'obsidian-version.js');
   const versionFileContent =
     '// GENERATED by scripts/update-obsidian-mobile.js — do not edit.\n' +
@@ -291,15 +391,14 @@ async function main() {
   const apkCachePath = path.join(CACHE_DIR, apkAsset.name);
   await downloadFile(apkAsset, apkCachePath, opts.force);
 
-  // 4. Extract to temp dir, then copy to obsidian-mobile/
-  const tmpDir = path.join(CACHE_DIR, `apk-extract-${version}`);
+  // 4. Extract directly to vendor/obsidian-mobile/
   const targetDir = TARGET_DIR;
 
   // Clear target before writing fresh files
   await fsp.rm(targetDir, { recursive: true, force: true });
   await fsp.mkdir(targetDir, { recursive: true });
 
-  await extractApk(apkCachePath, tmpDir, targetDir);
+  await extractApk(apkCachePath, targetDir);
 
   // 5. Apply build-time patches (see scripts/patch-obsidian-mobile.js)
   console.log('Applying patches…');
@@ -309,8 +408,7 @@ async function main() {
   await verifyRequired(targetDir);
   console.log(`\nDone. obsidian-mobile/ is ready (Obsidian ${version}).`);
 
-  // 6. Cleanup
-  await fsp.rm(tmpDir, { recursive: true, force: true });
+  // 7. Cleanup
   if (!opts.keepCache) {
     await fsp.rm(apkCachePath, { force: true });
     console.log('APK cache cleared.');

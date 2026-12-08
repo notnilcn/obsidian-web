@@ -231,12 +231,22 @@ and `/api/proxy-request` (see "Cloudflare (client-only) deployment" below), but 
 `/` and `/mobile` are both served by the mobile runtime, which needs the Obsidian Android APK bundle extracted into `vendor/obsidian-mobile/`. Like the (now vestigial) `vendor/obsidian-desktop/`, this directory is gitignored and downloaded on demand:
 
 ```bash
-# extract vendor/obsidian-mobile/ from the latest Android APK release
+# extract vendor/obsidian-mobile/ from the pinned release (Obsidian 1.12.7)
 node scripts/update-obsidian-mobile.js
 
-# specific version
+# vendor a specific release instead
 node scripts/update-obsidian-mobile.js --version 1.12.7
+
+# opt into the newest release — not supported (see below)
+node scripts/update-obsidian-mobile.js --version latest
 ```
+
+The default is **pinned to 1.12.7**, the newest release this host can boot.
+Obsidian 1.13+ makes `App.getInfo()` require a `terms` acknowledgement for
+unrestricted distribution that obsidian-web does not provide, so those bundles
+stop at a blank screen ("Obsidian X did not start"). `--version latest` is an
+explicit experiment, not a supported upgrade; every `client-mobile` change should
+be measured against 1.12.7 (see `docs/plans/restructure/ROADMAP.md`, decision 10).
 
 This script downloads the official APK and unpacks the `assets/public/` tree to `vendor/obsidian-mobile/` — **zero build-time patches are applied**; the extracted bundle is byte-for-byte identical to Obsidian's own Android renderer. All platform behaviour — exposing `window.__owPlatform` and merging `window.__owPlatformOverrides` into the live `Platform` flags, including the desktop-layout vault-profile panel — happens at runtime via `client-mobile/platform-bridge.js`, which intercepts `Object.defineProperty` instead of touching a single byte of app.js (see `docs/plans/runtime-platform-descriptors.md` and `docs/plans/zero-patches.md`). `scripts/patch-obsidian-mobile.js` still runs as part of the update step — its patch list is currently empty, kept as infrastructure in case a future Obsidian version needs one; if a future patch's regex fails to match, the script aborts loudly, same as before.
 
