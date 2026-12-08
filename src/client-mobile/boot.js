@@ -2040,6 +2040,9 @@ const MOBILE_SCRIPTS = [
       itemId: meta.id || '',
       apiBase: meta.apiBase || '',
       shareToken: meta.shareToken || '',
+      badgerToken: meta.badgerToken || '',
+      badgerExpiryMs: meta.badgerExpiryMs || 0,
+      resolvedAt: meta.resolvedAt || Date.now(),
       mode: meta.mode || 'spo-badger',
       syncedAt: null,
       complete: false,
@@ -2282,6 +2285,9 @@ const MOBILE_SCRIPTS = [
             itemId: meta.id || '',
             apiBase: meta.apiBase || '',
             shareToken: meta.shareToken || '',
+            badgerToken: meta.badgerToken || '',
+            badgerExpiryMs: meta.badgerExpiryMs || 0,
+            resolvedAt: meta.resolvedAt || Date.now(),
             mode: meta.mode || 'spo-badger',
             syncedAt: null,
             complete: false,
@@ -2994,10 +3000,10 @@ const MOBILE_SCRIPTS = [
       if (isRefresh) {
         return p.files ? ('Refreshing from OneDrive (' + p.files + ' files)…') : 'Refreshing from OneDrive…';
       }
-      return p.files ? ('Listing OneDrive folder (' + p.files + ' files)…') : 'Listing OneDrive folder…';
+      return p.files ? ('Preparing vault from OneDrive (' + p.files + ' files)…') : 'Preparing vault from OneDrive…';
     }
     if (p.phase === 'scan') return 'Checking browser storage…';
-    if (p.total) return (isRefresh ? 'Refreshing from OneDrive (' : 'Downloading from OneDrive (') + p.done + '/' + p.total + ')';
+    if (p.total) return (isRefresh ? 'Refreshing from OneDrive (' : 'Downloading essential files (') + p.done + '/' + p.total + ')';
     return isRefresh ? 'Refreshing from OneDrive…' : 'Downloading from OneDrive…';
   }
 
@@ -3006,7 +3012,15 @@ const MOBILE_SCRIPTS = [
     if (r.written) parts.push(r.written + ' synced');
     if (r.deleted) parts.push(r.deleted + ' removed');
     if (!parts.length) parts.push('up to date');
-    if (r.deferred && r.deferred.length) parts.push(r.deferred.length + ' queued in background');
+    var queuedCount = (r.deferred && r.deferred.length) ? r.deferred.length : 0;
+    var pendingDirCount = (r.pendingDirs && r.pendingDirs.length) ? r.pendingDirs.length : 0;
+    if (queuedCount && pendingDirCount) {
+      parts.push(queuedCount + ' files + ' + pendingDirCount + ' folders queued in background');
+    } else if (queuedCount) {
+      parts.push(queuedCount + ' queued in background');
+    } else if (pendingDirCount) {
+      parts.push(pendingDirCount + ' folders queued in background');
+    }
     if (r.conflicts && r.conflicts.length) parts.push(r.conflicts.length + ' kept (edited locally)');
     if (r.failures && r.failures.length) parts.push(r.failures.length + ' failed');
     if (r.skipped && r.skipped.length) parts.push(r.skipped.length + ' over 25MB skipped');
@@ -3060,15 +3074,21 @@ const MOBILE_SCRIPTS = [
     }
 
     var bgRunning = false;
-    function runBgItems(items, meta, baseDone, totalVaultFiles) {
-      if (bgRunning || !items || !items.length) return Promise.resolve();
+    function runBgItems(items, meta, baseDone, totalVaultFiles, pendingDirs, listedDirIds) {
+      var hasItems = !!(items && items.length);
+      var hasDirs = !!(pendingDirs && pendingDirs.length);
+      if (bgRunning || (!hasItems && !hasDirs)) return Promise.resolve();
       bgRunning = true;
       var store = makeLiveNotifyStore();
-      return window.__owOneDriveVault.continueBackgroundSync(store, VAULT_ID, items, meta, {
+      updateBgPill('OneDrive sync: starting…');
+      return window.__owOneDriveVault.continueBackgroundSync(store, VAULT_ID, items || [], meta, {
+        pendingDirs: pendingDirs || [],
+        listedDirIds: listedDirIds || {},
+        targetNote: NOTE_PATH,
         onProgress: function (p) {
           var cur = (baseDone || 0) + (p.done || 0);
-          var tot = totalVaultFiles || ((baseDone || 0) + (p.total || items.length));
-          updateBgPill('OneDrive sync: ' + cur + '/' + tot + ' files');
+          var tot = Math.max(totalVaultFiles || 0, (baseDone || 0) + (p.total || 0));
+          updateBgPill('OneDrive sync: ' + cur + '/' + tot + (p.listing ? '+ files' : ' files'));
         },
       }).then(function (bgRes) {
         removeBgPill();
@@ -3076,7 +3096,7 @@ const MOBILE_SCRIPTS = [
           if (bgRes.failures && bgRes.failures.length) {
             new window.Notice('OneDrive background sync finished (' + bgRes.failures.length + ' failed)');
           } else {
-            new window.Notice('OneDrive sync complete (' + (baseDone + bgRes.written) + ' files)');
+            new window.Notice('OneDrive sync complete (' + ((baseDone || 0) + bgRes.written) + ' files)');
           }
         }
       }).catch(function (err) {
@@ -3104,8 +3124,8 @@ const MOBILE_SCRIPTS = [
         var msg = onedriveSyncSummary(r);
         console.log('[ow-onedrive] ' + msg, r);
         if (typeof window.Notice === 'function') new window.Notice(msg);
-        if (r.deferred && r.deferred.length) {
-          return runBgItems(r.deferred, r.meta, r.written, r.totalFiles);
+        if ((r.deferred && r.deferred.length) || (r.pendingDirs && r.pendingDirs.length)) {
+          return runBgItems(r.deferred, r.meta, r.written, r.totalFiles, r.pendingDirs, r.listedDirIds);
         }
         removeBgPill();
         if (r.written || r.deleted) {
@@ -3175,15 +3195,15 @@ const MOBILE_SCRIPTS = [
         if (app.workspace) {
           mountSyncButton();
           app.workspace.on('layout-change', mountSyncButton);
-          if (pendingBg && pendingBg.items && pendingBg.items.length) {
-            runBgItems(pendingBg.items, pendingBg.meta, pendingBg.done, pendingBg.total);
+          if (pendingBg && ((pendingBg.items && pendingBg.items.length) || (pendingBg.pendingDirs && pendingBg.pendingDirs.length))) {
+            runBgItems(pendingBg.items, pendingBg.meta, pendingBg.done, pendingBg.total, pendingBg.pendingDirs, pendingBg.listedDirIds);
           } else if (resumeBg) {
             window.__owOneDriveVault.syncVault(makeLiveNotifyStore(), VAULT_ID, {
               background: true,
               targetNote: NOTE_PATH,
             }).then(function (r) {
-              if (r && r.deferred && r.deferred.length) {
-                return runBgItems(r.deferred, r.meta, 0, r.totalFiles);
+              if (r && ((r.deferred && r.deferred.length) || (r.pendingDirs && r.pendingDirs.length))) {
+                return runBgItems(r.deferred, r.meta, 0, r.totalFiles, r.pendingDirs, r.listedDirIds);
               }
             }).catch(function (err) {
               console.warn('[ow-onedrive] resume sync failed', err);
@@ -3355,12 +3375,15 @@ const MOBILE_SCRIPTS = [
             var odResult = await window.__owOneDriveVault.syncVault(makeOneDriveStore(), VAULT_ID, {
               targetNote: NOTE_PATH,
               force: forceRefreshVault,
+              fastStart: true,
               onProgress: function (p) { setStatus(onedriveProgressText(p, forceRefreshVault)); },
             });
             console.log('[ow-onedrive] ' + onedriveSyncSummary(odResult), odResult);
-            if (odResult && odResult.deferred && odResult.deferred.length) {
+            if (odResult && ((odResult.deferred && odResult.deferred.length) || (odResult.pendingDirs && odResult.pendingDirs.length))) {
               pendingOneDriveBg = {
-                items: odResult.deferred,
+                items: odResult.deferred || [],
+                pendingDirs: odResult.pendingDirs || [],
+                listedDirIds: odResult.listedDirIds || {},
                 meta: odResult.meta,
                 total: odResult.totalFiles,
                 done: odResult.written,

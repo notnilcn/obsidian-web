@@ -541,3 +541,295 @@ test('syncVault({force:true}) re-fetches unchanged/locally-edited files and dele
   assert.equal(store.files.has('stale-synced.md'), false);
   assert.equal(store.files.has('stale-untracked.md'), false);
 });
+
+test('downloadItem uses direct CDN without hitting /api/onedrive/download when CORS succeeds', async () => {
+  const treeDef = {
+    name: 'Direct CDN Vault',
+    folders: {
+      'root-folder-id': [
+        { id: 'f1', driveId: 'drive-001', name: 'A.md', isFolder: false, size: 7, eTag: 'e1', downloadUrl: 'https://cdn.example.test/file-1' },
+        { id: 'f2', driveId: 'drive-001', name: 'B.md', isFolder: false, size: 7, eTag: 'e2', downloadUrl: 'https://cdn.example.test/file-2' },
+      ],
+    },
+    contents: {
+      'f1': 'hello 1',
+      'f2': 'hello 2',
+    },
+  };
+  let proxyDlCalls = 0;
+  let directDlCalls = 0;
+  const baseFetch = makeMockProxyFetch(treeDef);
+  const fetchImpl = async (url, init) => {
+    if (url === 'https://cdn.example.test/file-1') {
+      directDlCalls++;
+      return new Response('hello 1', { status: 200 });
+    }
+    if (url === 'https://cdn.example.test/file-2') {
+      directDlCalls++;
+      return new Response('hello 2', { status: 200 });
+    }
+    if (url === '/api/onedrive/download') proxyDlCalls++;
+    return baseFetch(url, init);
+  };
+
+  global.localStorage = makeFakeLocalStorage();
+  od.setVaultState('v-od-direct', { shareUrl: 'https://1drv.ms/f/c/0123456789abcdef/DirectTest?e=AbC123', files: {} });
+
+  const store = makeFakeStore();
+  let writeBytesCalls = 0;
+  store.writeFileBytes = async (relPath, bytes) => {
+    writeBytesCalls++;
+    store.files.set(relPath, new Uint8Array(bytes));
+    return { uri: '' };
+  };
+
+  const res = await od.syncVault(store, 'v-od-direct', { fetchImpl });
+  assert.equal(res.written, 2);
+  assert.equal(directDlCalls, 2);
+  assert.equal(proxyDlCalls, 0);
+  assert.equal(writeBytesCalls, 2);
+  assert.equal(res.transportStats.directDownloads, 2);
+  assert.equal(res.transportStats.proxyDownloads, 0);
+  assert.equal(new TextDecoder().decode(store.files.get('A.md')), 'hello 1');
+});
+
+test('downloadItem falls back to proxy on CORS/network errors and disables direct after 3 consecutive errors, while 401/403 fallback keeps direct enabled', async () => {
+  const baseFetch = makeMockProxyFetch({
+    name: 'Fallback Vault',
+    folders: {
+      'root-folder-id': [
+        { id: 'f1', driveId: 'drive-001', name: '1.md', isFolder: false, size: 2, eTag: 'e1', downloadUrl: 'https://cdn.example.test/f1' },
+        { id: 'f2', driveId: 'drive-001', name: '2.md', isFolder: false, size: 2, eTag: 'e2', downloadUrl: 'https://cdn.example.test/f2' },
+        { id: 'f3', driveId: 'drive-001', name: '3.md', isFolder: false, size: 2, eTag: 'e3', downloadUrl: 'https://cdn.example.test/f3' },
+        { id: 'f4', driveId: 'drive-001', name: '4.md', isFolder: false, size: 2, eTag: 'e4', downloadUrl: 'https://cdn.example.test/f4' },
+      ],
+    },
+    contents: { 'f1': 'c1', 'f2': 'c2', 'f3': 'c3', 'f4': 'c4' },
+  });
+
+  let directAttempts = 0;
+  let proxyAttempts = 0;
+  const corsFetch = async (url, init) => {
+    if (String(url).startsWith('https://cdn.example.test/')) {
+      directAttempts++;
+      throw new TypeError('Failed to fetch (CORS)');
+    }
+    if (url === '/api/onedrive/download') proxyAttempts++;
+    return baseFetch(url, init);
+  };
+
+  global.localStorage = makeFakeLocalStorage();
+  od.setVaultState('v-od-cors', { shareUrl: 'https://1drv.ms/f/c/0123456789abcdef/CorsTest?e=AbC123', files: {} });
+  const store = makeFakeStore();
+  // Run with concurrency 1 so sequential 3-strike disable is deterministic
+  const transport = { directDisabled: false, directSuccesses: 0, directConsecNetErrors: 0, directDownloads: 0, proxyDownloads: 0 };
+  const meta = { apiBase: 'https://my.microsoftpersonalcontent.com/_api/v2.0', driveId: 'drive-001', id: 'root-folder-id', mode: 'spo-badger', shareToken: 'u!fake' };
+  for (let i = 1; i <= 4; i++) {
+    const bytes = await od.downloadItem(
+      { id: 'f' + i, path: i + '.md', downloadUrl: 'https://cdn.example.test/f' + i },
+      meta,
+      { fetchImpl: corsFetch, transport },
+    );
+    assert.equal(new TextDecoder().decode(bytes), 'c' + i);
+  }
+  assert.equal(directAttempts, 3);
+  assert.equal(proxyAttempts, 4);
+  assert.equal(transport.directDisabled, true);
+
+  // 401/403 expired tempauth falls back to proxy WITHOUT disabling direct CDN
+  let expiredDirectCalls = 0;
+  let freshDirectCalls = 0;
+  let expiredProxyCalls = 0;
+  const authFetch = async (url, init) => {
+    if (url === 'https://cdn.example.test/expired') {
+      expiredDirectCalls++;
+      return new Response('expired', { status: 401 });
+    }
+    if (url === 'https://cdn.example.test/fresh') {
+      freshDirectCalls++;
+      return new Response('c2', { status: 200 });
+    }
+    if (url === '/api/onedrive/download') expiredProxyCalls++;
+    return baseFetch(url, init);
+  };
+  const authTransport = { directDisabled: false, directSuccesses: 0, directConsecNetErrors: 0, directDownloads: 0, proxyDownloads: 0 };
+  const b1 = await od.downloadItem({ id: 'f1', path: '1.md', downloadUrl: 'https://cdn.example.test/expired' }, meta, { fetchImpl: authFetch, transport: authTransport });
+  const b2 = await od.downloadItem({ id: 'f2', path: '2.md', downloadUrl: 'https://cdn.example.test/fresh' }, meta, { fetchImpl: authFetch, transport: authTransport });
+  assert.equal(new TextDecoder().decode(b1), 'c1');
+  assert.equal(new TextDecoder().decode(b2), 'c2');
+  assert.equal(expiredDirectCalls, 1);
+  assert.equal(expiredProxyCalls, 1);
+  assert.equal(freshDirectCalls, 1);
+  assert.equal(authTransport.directDisabled, false);
+});
+
+test('syncVault fastStart lists only root + .obsidian + targetNote ancestors, caches resolveShare, and continueBackgroundSync pipelines pendingDirs', async () => {
+  const treeDef = {
+    name: 'FastStart Vault',
+    folders: {
+      'root-folder-id': [
+        { id: 'dir-obs', driveId: 'drive-001', name: '.obsidian', isFolder: true, childCount: 1, size: 20 },
+        { id: 'dir-notes', driveId: 'drive-001', name: 'Nested', isFolder: true, childCount: 2, size: 50 },
+        { id: 'dir-archive', driveId: 'drive-001', name: 'Archive', isFolder: true, childCount: 2, size: 5000 },
+        { id: 'f-root', driveId: 'drive-001', name: 'Home.md', isFolder: false, size: 8, eTag: 'er', downloadUrl: 'https://cdn.example.test/home' },
+      ],
+      'dir-obs': [
+        { id: 'f-app', driveId: 'drive-001', name: 'app.json', isFolder: false, size: 15, eTag: 'ea', downloadUrl: 'https://cdn.example.test/app' },
+      ],
+      'dir-notes': [
+        { id: 'dir-sub', driveId: 'drive-001', name: 'Sub', isFolder: true, childCount: 1, size: 20 },
+        { id: 'f-sib', driveId: 'drive-001', name: 'Sibling.md', isFolder: false, size: 10, eTag: 'es', downloadUrl: 'https://cdn.example.test/sib' },
+      ],
+      'dir-sub': [
+        { id: 'f-target', driveId: 'drive-001', name: 'Target.md', isFolder: false, size: 12, eTag: 'et', downloadUrl: 'https://cdn.example.test/target' },
+      ],
+      'dir-archive': [
+        { id: 'f-arch1', driveId: 'drive-001', name: 'Old1.md', isFolder: false, size: 10, eTag: 'eo1', downloadUrl: 'https://cdn.example.test/old1' },
+        { id: 'f-arch2', driveId: 'drive-001', name: 'Old2.md', isFolder: false, size: 10, eTag: 'eo2', downloadUrl: 'https://cdn.example.test/old2' },
+      ],
+    },
+    contents: {
+      'f-root': '# Home\n\n',
+      'f-app': '{"vimMode":true}',
+      'f-sib': '# Sibling ',
+      'f-target': '# TargetBody',
+      'f-arch1': '# Arch 1  ',
+      'f-arch2': '# Arch 2  ',
+    },
+  };
+
+  let resolveCalls = 0;
+  const listedIds = [];
+  const baseFetch = makeMockProxyFetch(treeDef);
+  const fetchImpl = async (url, init) => {
+    if (String(url).startsWith('https://cdn.example.test/')) {
+      const slug = String(url).split('/').pop();
+      const map = { home: 'f-root', app: 'f-app', sib: 'f-sib', target: 'f-target', old1: 'f-arch1', old2: 'f-arch2' };
+      return new Response(treeDef.contents[map[slug]], { status: 200 });
+    }
+    if (url === '/api/onedrive/resolve') resolveCalls++;
+    if (url === '/api/onedrive/list') listedIds.push(JSON.parse(init.body).itemId);
+    return baseFetch(url, init);
+  };
+
+  global.localStorage = makeFakeLocalStorage();
+  // Seed freshly resolved metadata (should skip /api/onedrive/resolve!)
+  od.setVaultState('v-od-fast', {
+    shareUrl: 'https://1drv.ms/f/c/0123456789abcdef/FastVault?e=AbC123',
+    folderKey: 'drive-001:root-folder-id',
+    name: 'FastStart Vault',
+    driveId: 'drive-001',
+    itemId: 'root-folder-id',
+    apiBase: 'https://my.microsoftpersonalcontent.com/_api/v2.0',
+    shareToken: 'u!fake',
+    badgerToken: 'cached-badger-tok-123456',
+    resolvedAt: Date.now(),
+    mode: 'spo-badger',
+    files: {},
+  });
+
+  const store = makeFakeStore();
+  const res = await od.syncVault(store, 'v-od-fast', {
+    fastStart: true,
+    targetNote: 'Nested/Sub/Target',
+    fetchImpl,
+  });
+
+  assert.equal(resolveCalls, 0, 'expected cached meta to skip /api/onedrive/resolve');
+  assert.equal(listedIds.includes('dir-archive'), false, 'Archive must NOT be listed during fastStart');
+  assert.equal(listedIds.includes('dir-obs'), true);
+  assert.equal(listedIds.includes('dir-notes'), true);
+  assert.equal(listedIds.includes('dir-sub'), true);
+
+  assert.equal(store.files.has('.obsidian/app.json'), true);
+  assert.equal(store.files.has('Nested/Sub/Target.md'), true);
+  assert.equal(store.files.has('Archive/Old1.md'), false);
+  assert.equal(res.complete, false);
+  assert.equal(res.pendingDirs.length, 1);
+  assert.equal(res.pendingDirs[0].id, 'dir-archive');
+
+  const bgRes = await od.continueBackgroundSync(store, 'v-od-fast', res.deferred, res.meta, {
+    pendingDirs: res.pendingDirs,
+    listedDirIds: res.listedDirIds,
+    targetNote: 'Nested/Sub/Target',
+    fetchImpl,
+  });
+
+  assert.equal(bgRes.complete, true);
+  assert.equal(bgRes.failures.length, 0);
+  assert.equal(listedIds.includes('dir-archive'), true);
+  assert.equal(store.files.has('Archive/Old1.md'), true);
+  assert.equal(store.files.has('Archive/Old2.md'), true);
+  assert.equal(store.files.size, 6);
+  assert.equal(od.getVaultState('v-od-fast').complete, true);
+});
+
+test('syncVault retries resolveShare automatically when cached metadata returns 401/404', async () => {
+  let resolveCalls = 0;
+  let failOnce = true;
+  const baseFetch = makeMockProxyFetch({
+    name: 'StaleMetaVault',
+    folders: {
+      'root-folder-id': [
+        { id: 'f1', driveId: 'drive-001', name: 'Note.md', isFolder: false, size: 4, eTag: 'e1' },
+      ],
+    },
+    contents: { 'f1': 'body' },
+  });
+  const fetchImpl = async (url, init) => {
+    if (url === '/api/onedrive/resolve') resolveCalls++;
+    if (url === '/api/onedrive/list' && failOnce) {
+      failOnce = false;
+      return new Response(JSON.stringify({ error: 'expired' }), { status: 401 });
+    }
+    return baseFetch(url, init);
+  };
+
+  global.localStorage = makeFakeLocalStorage();
+  od.setVaultState('v-od-stale', {
+    shareUrl: 'https://1drv.ms/f/c/0123456789abcdef/StaleMeta?e=AbC123',
+    folderKey: 'drive-001:stale-id',
+    driveId: 'drive-001',
+    itemId: 'stale-id',
+    apiBase: 'https://my.microsoftpersonalcontent.com/_api/v2.0',
+    resolvedAt: Date.now(),
+    files: {},
+  });
+
+  const store = makeFakeStore();
+  const res = await od.syncVault(store, 'v-od-stale', { fastStart: true, fetchImpl });
+  assert.equal(resolveCalls, 1);
+  assert.equal(res.written, 1);
+  assert.equal(new TextDecoder().decode(store.files.get('Note.md')), 'body');
+});
+
+test('setVaultState falls back to compact {r, s} format on QuotaExceededError and getVaultState hydrates it', () => {
+  const map = new Map();
+  let throwFirstSet = true;
+  global.localStorage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      if (throwFirstSet) {
+        throwFirstSet = false;
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      map.set(k, String(v));
+    },
+    removeItem: (k) => map.delete(k),
+  };
+
+  const ok = od.setVaultState('v-compact', {
+    shareUrl: 'https://1drv.ms/f/c/0123456789abcdef/Compact?e=AbC123',
+    files: {
+      'A.md': { rev: 'etag-a', localSha1: 'sha-a' },
+    },
+  });
+  assert.equal(ok, true);
+  const rawSaved = JSON.parse(map.get('ow-onedrive:v-compact'));
+  assert.deepEqual(rawSaved.files['A.md'], { r: 'etag-a', s: 'sha-a' });
+
+  const hydrated = od.getVaultState('v-compact');
+  assert.deepEqual(hydrated.files['A.md'], { rev: 'etag-a', localSha1: 'sha-a' });
+});

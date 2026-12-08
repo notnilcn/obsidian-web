@@ -112,7 +112,7 @@ export function isCacheableHost(urlStr) {
 // NOT precise: isolates recycle and the Map resets with them — acceptable
 // per the user's own framing ("enough against abuse, not a hard quota").
 const RATE_LIMIT_PER_MINUTE = 30;
-const ONEDRIVE_RATE_LIMIT_PER_MINUTE = 600;
+const ONEDRIVE_RATE_LIMIT_PER_MINUTE = 1200;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 // §3.5ה (calev PARTIAL, ממצא 5 — DoD#16): hard cap on the number of distinct
 // IPs tracked at once. Without one, the Map grows without bound — a scan
@@ -413,6 +413,24 @@ async function getBadgerToken(forceRefresh = false) {
   return badgerTokenPromise;
 }
 
+function sanitizeClientBadgerToken(tok) {
+  if (typeof tok !== 'string') return null;
+  if (tok.length < 16 || tok.length > 4096 || /[\r\n\s]/.test(tok)) return null;
+  return tok;
+}
+
+async function resolveBadgerToken(clientBadgerToken = null) {
+  if (cachedBadgerToken && Date.now() < cachedBadgerExpiryMs - 5 * 60 * 1000) {
+    return { token: cachedBadgerToken, expiryMs: cachedBadgerExpiryMs };
+  }
+  const supplied = sanitizeClientBadgerToken(clientBadgerToken);
+  if (supplied) {
+    return { token: supplied, expiryMs: 0 };
+  }
+  const fresh = await getBadgerToken(false);
+  return { token: fresh, expiryMs: cachedBadgerExpiryMs };
+}
+
 async function fetchValidatedRedirects(startUrl, opts, validator) {
   let cur = startUrl;
   const hdrs = { ...(opts.headers || {}) };
@@ -444,14 +462,14 @@ async function fetchValidatedRedirects(startUrl, opts, validator) {
   return { resp, finalUrl: cur };
 }
 
-async function fetchOneDriveApiWithBadger(url, useBadger = true) {
+async function fetchOneDriveApiWithBadger(url, useBadger = true, clientBadgerToken = null) {
   if (!useBadger) {
     return fetchValidatedRedirects(url, {
       method: 'GET',
       headers: { 'User-Agent': 'obsidian-web/1.0' },
     }, isAllowedOneDriveApiUrl);
   }
-  let token = await getBadgerToken(false);
+  let { token, expiryMs } = await resolveBadgerToken(clientBadgerToken);
   let res = await fetchValidatedRedirects(url, {
     method: 'GET',
     headers: {
@@ -462,6 +480,7 @@ async function fetchOneDriveApiWithBadger(url, useBadger = true) {
   }, isAllowedOneDriveApiUrl);
   if (res.resp.status === 401) {
     token = await getBadgerToken(true);
+    expiryMs = cachedBadgerExpiryMs;
     res = await fetchValidatedRedirects(url, {
       method: 'GET',
       headers: {
@@ -471,7 +490,7 @@ async function fetchOneDriveApiWithBadger(url, useBadger = true) {
       },
     }, isAllowedOneDriveApiUrl);
   }
-  return res;
+  return { ...res, badgerToken: token, badgerExpiryMs: expiryMs || 0 };
 }
 
 function extractApiBase(odataContext, fallback) {
@@ -526,7 +545,7 @@ async function handleOneDriveResolve(payload) {
     let shareToken = primaryToken;
     let mode = 'spo-badger';
     let apiBaseFallback = 'https://my.microsoftpersonalcontent.com/_api/v2.0';
-    let { resp } = await fetchOneDriveApiWithBadger(
+    let { resp, badgerToken, badgerExpiryMs } = await fetchOneDriveApiWithBadger(
       apiBaseFallback + '/shares/' + shareToken + '/driveItem',
       true,
     );
@@ -543,6 +562,8 @@ async function handleOneDriveResolve(payload) {
           );
           if (retry.resp.ok) {
             resp = retry.resp;
+            badgerToken = retry.badgerToken || badgerToken;
+            badgerExpiryMs = retry.badgerExpiryMs || badgerExpiryMs;
             shareToken = expToken;
           }
         }
@@ -596,6 +617,8 @@ async function handleOneDriveResolve(payload) {
       shareToken,
       mode,
       webUrl: item.webUrl || '',
+      badgerToken: mode === 'legacy-v1' ? '' : (badgerToken || ''),
+      badgerExpiryMs: mode === 'legacy-v1' ? 0 : (badgerExpiryMs || 0),
     });
   } catch (err) {
     return json({ error: (err && err.message) || 'resolve failed' }, 502);
@@ -603,7 +626,7 @@ async function handleOneDriveResolve(payload) {
 }
 
 async function handleOneDriveList(payload) {
-  const { apiBase, driveId, itemId, nextLink, mode } = payload || {};
+  const { apiBase, driveId, itemId, nextLink, mode, badgerToken: clientBadgerToken } = payload || {};
   let targetUrl;
 
   if (nextLink) {
@@ -619,11 +642,15 @@ async function handleOneDriveList(payload) {
       return json({ error: 'invalid driveId or itemId' }, 400);
     }
     targetUrl = cleanBase + '/drives/' + encodeURIComponent(driveId) + '/items/' + encodeURIComponent(itemId) +
-      '/children?$top=1000' + (mode === 'legacy-v1' ? '' : '&$select=' + encodeURIComponent(ONEDRIVE_SELECT));
+      '/children?$top=2000' + (mode === 'legacy-v1' ? '' : '&$select=' + encodeURIComponent(ONEDRIVE_SELECT));
   }
 
   try {
-    const { resp } = await fetchOneDriveApiWithBadger(targetUrl, mode !== 'legacy-v1');
+    const { resp, badgerToken, badgerExpiryMs } = await fetchOneDriveApiWithBadger(
+      targetUrl,
+      mode !== 'legacy-v1',
+      clientBadgerToken,
+    );
     if (!resp.ok) {
       const msg = await readUpstreamErrorMessage(resp, 'Failed to list OneDrive folder');
       const status = (resp.status >= 400 && resp.status < 500) ? resp.status : 502;
@@ -645,18 +672,23 @@ async function handleOneDriveList(payload) {
       sha1Hash: (ch.file && ch.file.hashes && ch.file.hashes.sha1Hash) || '',
       downloadUrl: ch['@content.downloadUrl'] || ch['@microsoft.graph.downloadUrl'] || '',
     }));
-    return json({
+    const out = {
       ok: true,
       items,
       nextLink: (data && data['@odata.nextLink']) || null,
-    });
+    };
+    if (mode !== 'legacy-v1' && badgerToken) {
+      out.badgerToken = badgerToken;
+      if (badgerExpiryMs) out.badgerExpiryMs = badgerExpiryMs;
+    }
+    return json(out);
   } catch (err) {
     return json({ error: (err && err.message) || 'list failed' }, 502);
   }
 }
 
 async function handleOneDriveDownload(payload) {
-  const { url, apiBase, driveId, itemId, mode } = payload || {};
+  const { url, apiBase, driveId, itemId, mode, badgerToken: clientBadgerToken } = payload || {};
   const hasItemRef = !!(
     apiBase && typeof apiBase === 'string' &&
     ONEDRIVE_ID_RE.test(String(driveId || '')) &&
@@ -691,10 +723,10 @@ async function handleOneDriveDownload(payload) {
         if (result.resp.body && typeof result.resp.body.cancel === 'function') {
           result.resp.body.cancel().catch(() => {});
         }
-        result = await fetchFromContentEndpoint(contentUrl, mode !== 'legacy-v1');
+        result = await fetchFromContentEndpoint(contentUrl, mode !== 'legacy-v1', clientBadgerToken);
       }
     } else {
-      result = await fetchFromContentEndpoint(contentUrl, mode !== 'legacy-v1');
+      result = await fetchFromContentEndpoint(contentUrl, mode !== 'legacy-v1', clientBadgerToken);
     }
 
     const resp = result.resp;
@@ -724,11 +756,12 @@ async function handleOneDriveDownload(payload) {
   }
 }
 
-async function fetchFromContentEndpoint(contentUrl, useBadger) {
+async function fetchFromContentEndpoint(contentUrl, useBadger, clientBadgerToken = null) {
   let headers = { 'User-Agent': 'obsidian-web/1.0' };
   if (useBadger) {
+    const resolved = await resolveBadgerToken(clientBadgerToken);
     headers = {
-      'Authorization': 'Badger ' + (await getBadgerToken(false)),
+      'Authorization': 'Badger ' + resolved.token,
       'Prefer': 'autoredeem',
       'User-Agent': 'obsidian-web/1.0',
     };

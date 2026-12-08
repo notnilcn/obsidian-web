@@ -100,25 +100,121 @@
       return vaults.getDirectoryHandle(vaultId, { create });
     });
 
+    let cachedRootHandle = null;
+    let rootCreatePromise = null;
+    const dirCache = new Map();
+    const inFlightDirCreate = new Map();
+
+    function normalizeDirKey(relPath) {
+      return String(relPath || '').split('/').filter(Boolean).join('/');
+    }
+
+    function invalidateDirCache(relPath) {
+      const norm = normalizeDirKey(relPath);
+      if (!norm) {
+        cachedRootHandle = null;
+        rootCreatePromise = null;
+        dirCache.clear();
+        inFlightDirCreate.clear();
+        return;
+      }
+      dirCache.delete(norm);
+      inFlightDirCreate.delete(norm);
+      const prefix = norm + '/';
+      for (const k of dirCache.keys()) {
+        if (k.startsWith(prefix)) dirCache.delete(k);
+      }
+      for (const k of inFlightDirCreate.keys()) {
+        if (k.startsWith(prefix)) inFlightDirCreate.delete(k);
+      }
+    }
+
+    async function getCachedVaultRoot({ create = false } = {}) {
+      if (cachedRootHandle) return cachedRootHandle;
+      if (create) {
+        if (!rootCreatePromise) {
+          rootCreatePromise = Promise.resolve(getVaultRoot({ create: true })).then(
+            (h) => {
+              cachedRootHandle = h;
+              return h;
+            },
+          ).finally(() => {
+            rootCreatePromise = null;
+          });
+        }
+        return rootCreatePromise;
+      }
+      const h = await getVaultRoot({ create: false });
+      cachedRootHandle = h;
+      return h;
+    }
+
+    async function resolveDirParts(parts, { create = false } = {}) {
+      let cur = await getCachedVaultRoot({ create });
+      if (!parts.length) return cur;
+
+      let prefix = '';
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        prefix = prefix ? prefix + '/' + part : part;
+        const cached = dirCache.get(prefix);
+        if (cached) {
+          cur = cached;
+          continue;
+        }
+        if (create) {
+          let pending = inFlightDirCreate.get(prefix);
+          if (!pending) {
+            const parentHandle = cur;
+            const key = prefix;
+            pending = parentHandle.getDirectoryHandle(part, { create: true }).then(
+              (dirHandle) => {
+                dirCache.set(key, dirHandle);
+                return dirHandle;
+              },
+            ).finally(() => {
+              inFlightDirCreate.delete(key);
+            });
+            inFlightDirCreate.set(prefix, pending);
+          }
+          cur = await pending;
+        } else {
+          cur = await cur.getDirectoryHandle(part, { create: false });
+          dirCache.set(prefix, cur);
+        }
+      }
+      return cur;
+    }
+
     // Walk to the parent directory handle of `relPath`, returns {parent, name}.
     // `create` applies to the vault root AND every intermediate segment —
     // i.e. create:true auto-creates the whole ancestor chain (mkdir-on-write).
     async function resolveParent(relPath, { create = false } = {}) {
-      const dir = await getVaultRoot({ create });
       const parts = String(relPath).split('/').filter(Boolean);
       const name = parts.pop();
-      let cur = dir;
-      for (const part of parts) cur = await cur.getDirectoryHandle(part, { create });
-      return { parent: cur, name };
+      const parent = await resolveDirParts(parts, { create });
+      return { parent, name, parentDirKey: parts.join('/') };
     }
 
     // Walk to the directory handle AT `relPath` itself (used by readdir/stat-dir/
     // rmdir-target/copy-dir-dest). Root ('' or '/') resolves to the vault root.
     async function resolveDir(relPath, { create = false } = {}) {
-      let cur = await getVaultRoot({ create });
       const parts = String(relPath || '').split('/').filter(Boolean);
-      for (const part of parts) cur = await cur.getDirectoryHandle(part, { create });
-      return cur;
+      return resolveDirParts(parts, { create });
+    }
+
+    async function openFileForWrite(relPath) {
+      const { parent, name, parentDirKey } = await resolveParent(relPath, { create: true });
+      try {
+        return await parent.getFileHandle(name, { create: true });
+      } catch (e) {
+        if (e && (e.name === 'NotFoundError' || e.name === 'InvalidStateError')) {
+          invalidateDirCache(parentDirKey);
+          const fresh = await resolveParent(relPath, { create: true });
+          return fresh.parent.getFileHandle(fresh.name, { create: true });
+        }
+        throw e;
+      }
     }
 
     // 'file' | 'directory' | null (root '' / '/' is always 'directory')
@@ -157,8 +253,7 @@
     }
 
     async function writeFileRaw(relPath, arrayBuffer) {
-      const { parent, name } = await resolveParent(relPath, { create: true });
-      const fh = await parent.getFileHandle(name, { create: true });
+      const fh = await openFileForWrite(relPath);
       const w = await fh.createWritable();
       try {
         await w.write(arrayBuffer);
@@ -195,6 +290,7 @@
       try {
         const { parent, name } = await resolveParent(relPath, { create: false });
         await parent.removeEntry(name, { recursive: kind === 'directory' });
+        if (kind === 'directory') invalidateDirCache(relPath);
       } catch (e) {
         rethrowAsEnoent(e, 'remove failed: ' + relPath);
       }
@@ -345,14 +441,36 @@
         // window past completion for any trailing "modified" record too.
         markSelfWrite();
         const encoding = opts.encoding;
-        const { parent, name } = await resolveParent(opts.path, { create: true });
-        const fh = await parent.getFileHandle(name, { create: true });
+        const fh = await openFileForWrite(opts.path);
         const w = await fh.createWritable();
         try {
           if (encoding) {
             await w.write(String(opts.data));
           } else {
             await w.write(base64ToArrayBuffer(opts.data));
+          }
+        } finally {
+          await w.close();
+          markSelfWrite();
+        }
+        return { uri: '' };
+      },
+
+      async writeFileBytes(relPathOrOpts, maybeBytes) {
+        const relPath = typeof relPathOrOpts === 'string'
+          ? relPathOrOpts
+          : (relPathOrOpts && relPathOrOpts.path);
+        const raw = typeof relPathOrOpts === 'string'
+          ? maybeBytes
+          : (relPathOrOpts && (relPathOrOpts.bytes || relPathOrOpts.data));
+        markSelfWrite();
+        const fh = await openFileForWrite(relPath);
+        const w = await fh.createWritable();
+        try {
+          if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+            await w.write(raw);
+          } else {
+            await w.write(new Uint8Array(raw || 0));
           }
         } finally {
           await w.close();
@@ -402,13 +520,20 @@
 
       async mkdir(opts) {
         markSelfWrite(); // self-write echo suppression — see writeFile's comment above
-        const dir = await getVaultRoot({ create: true });
+        const dir = await getCachedVaultRoot({ create: true });
         const parts = String(opts.path).split('/').filter(Boolean);
         let cur = dir;
+        let prefix = '';
         const lastIdx = parts.length - 1;
         for (let i = 0; i < parts.length; i++) {
           const createFlag = !!opts.recursive || i === lastIdx;
-          cur = await cur.getDirectoryHandle(parts[i], { create: createFlag });
+          prefix = prefix ? prefix + '/' + parts[i] : parts[i];
+          if (dirCache.has(prefix)) {
+            cur = dirCache.get(prefix);
+          } else {
+            cur = await cur.getDirectoryHandle(parts[i], { create: createFlag });
+            dirCache.set(prefix, cur);
+          }
         }
         markSelfWrite();
         return {};
@@ -418,6 +543,7 @@
         try {
           const { parent, name } = await resolveParent(opts.path, { create: false });
           await parent.removeEntry(name, { recursive: !!opts.recursive });
+          invalidateDirCache(opts.path);
         } catch (e) {
           rethrowAsEnoent(e, 'rmdir failed: ' + opts.path);
         }
@@ -570,6 +696,7 @@
             if (!prefix && VAULT_WALK_SKIP_AT_ROOT[name]) continue;
             const relPath = prefix ? prefix + '/' + name : name;
             if (handle.kind === 'directory') {
+              dirCache.set(relPath, handle);
               children.push({ name: relPath, type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' });
               try {
                 await walk(handle, relPath);
@@ -586,7 +713,7 @@
             }
           }
         }
-        const dir = await getVaultRoot({ create: true });
+        const dir = await getCachedVaultRoot({ create: true });
         await walk(dir, '');
         return { children };
       },

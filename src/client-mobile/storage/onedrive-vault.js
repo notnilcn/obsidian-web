@@ -17,12 +17,23 @@
 
   var ROUTE_PREFIX = '/onedrive';
   var MAX_FILE_BYTES = 25 * 1024 * 1024;
-  var CONCURRENCY = 6;
-  var BG_CONCURRENCY = 4;
+  var LIST_CONCURRENCY = 16;
+  var CONCURRENCY = 24;
+  var BG_CONCURRENCY = 24;
+  var PROXY_CONCURRENCY = 6;
   var FULL_SYNC_MAX_FILES = 250;
   var FULL_SYNC_MAX_BYTES = 25 * 1024 * 1024;
   var INITIAL_SYNC_MAX_FILES = 120;
   var INITIAL_SYNC_MAX_BYTES = 15 * 1024 * 1024;
+  var FAST_START_MAX_FILES = 32;
+  var FAST_START_MAX_BYTES = 5 * 1024 * 1024;
+  var FAST_START_OBSIDIAN_MAX_FILES = 200;
+  var FAST_START_OBSIDIAN_MAX_BYTES = 15 * 1024 * 1024;
+  var META_CACHE_TTL_MS = 5 * 60 * 1000;
+  var CHECKPOINT_INTERVAL_MS = 4000;
+  var PROGRESS_INTERVAL_MS = 150;
+  var NOTIFY_BATCH_SIZE = 20;
+  var NOTIFY_INTERVAL_MS = 80;
 
   var VAULT_SKIP_AT_ROOT = { '.git': true };
   var DEVICE_LOCAL_PATHS = {
@@ -501,11 +512,51 @@
       if (!raw) return null;
       var parsed = JSON.parse(raw);
       if (!parsed || !parsed.shareUrl) return null;
-      if (!parsed.files) parsed.files = {};
+      var files = parsed.files || {};
+      var hydrated = {};
+      var keys = Object.keys(files);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var entry = readSyncedEntry(files[k]);
+        if (entry) hydrated[k] = entry;
+      }
+      parsed.files = hydrated;
       return parsed;
     } catch (_) {
       return null;
     }
+  }
+
+  function compactFilesForStorage(files) {
+    var out = {};
+    if (!files) return out;
+    var keys = Object.keys(files);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var e = readSyncedEntry(files[k]);
+      if (!e) continue;
+      out[k] = { r: e.rev || '', s: e.localSha1 || '' };
+    }
+    return out;
+  }
+
+  function buildBaseStateRecord(state, filesObj) {
+    return {
+      shareUrl: state.shareUrl,
+      folderKey: state.folderKey || '',
+      name: state.name || '',
+      driveId: state.driveId || '',
+      itemId: state.itemId || '',
+      apiBase: state.apiBase || '',
+      shareToken: state.shareToken || '',
+      badgerToken: state.badgerToken || '',
+      badgerExpiryMs: state.badgerExpiryMs || 0,
+      resolvedAt: state.resolvedAt || 0,
+      mode: state.mode || '',
+      syncedAt: state.syncedAt || null,
+      complete: !!state.complete,
+      files: filesObj,
+    };
   }
 
   function setVaultState(vaultId, state) {
@@ -513,21 +564,14 @@
       localStorage.setItem(stateKeyFor(vaultId), JSON.stringify(state));
       return true;
     } catch (e) {
+      try {
+        var compact = buildBaseStateRecord(state, compactFilesForStorage(state.files));
+        localStorage.setItem(stateKeyFor(vaultId), JSON.stringify(compact));
+        return true;
+      } catch (_) {}
       console.warn('[ow-onedrive] could not persist sync manifest — next sync will be conservative', e);
       try {
-        var slim = {
-          shareUrl: state.shareUrl,
-          folderKey: state.folderKey || '',
-          name: state.name || '',
-          driveId: state.driveId || '',
-          itemId: state.itemId || '',
-          apiBase: state.apiBase || '',
-          shareToken: state.shareToken || '',
-          mode: state.mode || '',
-          syncedAt: state.syncedAt || null,
-          complete: !!state.complete,
-          files: {},
-        };
+        var slim = buildBaseStateRecord(state, {});
         localStorage.setItem(stateKeyFor(vaultId), JSON.stringify(slim));
       } catch (_) {}
       return false;
@@ -649,15 +693,119 @@
       size: data.size || 0,
       apiBase: data.apiBase,
       shareToken: data.shareToken || '',
+      badgerToken: data.badgerToken || '',
+      badgerExpiryMs: data.badgerExpiryMs || 0,
+      resolvedAt: Date.now(),
       mode: data.mode || 'spo-badger',
       webUrl: data.webUrl || '',
       folderKey: (data.driveId || '') + ':' + data.id,
     };
   }
 
+  function getCachedMeta(state) {
+    if (!state || !state.apiBase || !state.driveId || !state.itemId || !state.resolvedAt) {
+      return null;
+    }
+    if ((Date.now() - state.resolvedAt) >= META_CACHE_TTL_MS) {
+      return null;
+    }
+    return {
+      id: state.itemId,
+      driveId: state.driveId,
+      name: state.name || 'OneDrive Vault',
+      childCount: 0,
+      size: 0,
+      apiBase: state.apiBase,
+      shareToken: state.shareToken || '',
+      badgerToken: state.badgerToken || '',
+      badgerExpiryMs: state.badgerExpiryMs || 0,
+      resolvedAt: state.resolvedAt,
+      mode: state.mode || 'spo-badger',
+      webUrl: state.webUrl || '',
+      folderKey: state.folderKey || ((state.driveId || '') + ':' + state.itemId),
+    };
+  }
+
+  function parseListedItems(rawItems, fallbackDriveId, prefix) {
+    var files = [];
+    var dirs = [];
+    for (var i = 0; i < rawItems.length; i++) {
+      var item = rawItems[i];
+      if (!item || !sanitizeEntryName(item.name)) continue;
+      if (!prefix && VAULT_SKIP_AT_ROOT[item.name]) continue;
+      var relPath = prefix ? (prefix + '/' + item.name) : item.name;
+      var childDrive = item.driveId || fallbackDriveId;
+      if (item.isFolder) {
+        dirs.push({
+          path: relPath,
+          prefix: relPath,
+          id: item.id,
+          driveId: childDrive,
+          childCount: item.childCount || 0,
+          size: item.size || 0,
+        });
+      } else {
+        var rev = String(item.eTag || item.cTag || item.quickXorHash || item.sha1Hash || (item.lastModifiedDateTime + ':' + (item.size || 0)));
+        files.push({
+          path: relPath,
+          id: item.id,
+          driveId: childDrive,
+          size: item.size || 0,
+          rev: rev,
+          downloadUrl: item.downloadUrl || '',
+        });
+      }
+    }
+    return { files: files, dirs: dirs };
+  }
+
+  async function listFolderPages(meta, job, opts, onPage) {
+    var nextLink = null;
+    var first = true;
+    while (first || nextLink) {
+      first = false;
+      var body = nextLink
+        ? {
+            nextLink: nextLink,
+            mode: meta.mode,
+            shareToken: meta.shareToken,
+            badgerToken: meta.badgerToken || '',
+          }
+        : {
+            apiBase: meta.apiBase,
+            driveId: job.driveId || meta.driveId,
+            itemId: job.id,
+            mode: meta.mode,
+            shareToken: meta.shareToken,
+            badgerToken: meta.badgerToken || '',
+          };
+      var res = await fetchWithRetry('/api/onedrive/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }, opts);
+      if (!res.ok) {
+        var listErr = new Error(await readProxyError(res, 'Failed to list OneDrive folder ' + (job.prefix || '/')));
+        listErr.status = res.status;
+        throw listErr;
+      }
+      var data = await res.json();
+      if (data && data.badgerToken) {
+        meta.badgerToken = data.badgerToken;
+        if (data.badgerExpiryMs) meta.badgerExpiryMs = data.badgerExpiryMs;
+      }
+      var parsed = parseListedItems((data && data.items) || [], job.driveId || meta.driveId, job.prefix || '');
+      if (typeof onPage === 'function') {
+        onPage(parsed.files, parsed.dirs, job);
+      }
+      nextLink = (data && data.nextLink) || null;
+    }
+  }
+
   async function listTree(meta, opts) {
     opts = opts || {};
     var progress = opts.onProgress || function () {};
+    var listConc = opts.listConcurrency || LIST_CONCURRENCY;
     var queue = [{ driveId: meta.driveId, id: meta.id, prefix: '' }];
     var files = [];
     var dirs = [];
@@ -679,58 +827,19 @@
           resolve();
           return;
         }
-        while (active < CONCURRENCY && queue.length > 0) {
+        while (active < listConc && queue.length > 0) {
           var job = queue.shift();
           active++;
-          (async function (curJob) {
-            var nextLink = null;
-            var first = true;
-            while (first || nextLink) {
-              first = false;
-              var body = nextLink
-                ? { nextLink: nextLink, mode: meta.mode, shareToken: meta.shareToken }
-                : {
-                    apiBase: meta.apiBase,
-                    driveId: curJob.driveId,
-                    itemId: curJob.id,
-                    mode: meta.mode,
-                    shareToken: meta.shareToken,
-                  };
-              var res = await fetchWithRetry('/api/onedrive/list', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-              }, opts);
-              if (!res.ok) {
-                throw new Error(await readProxyError(res, 'Failed to list OneDrive folder ' + (curJob.prefix || '/')));
-              }
-              var data = await res.json();
-              var items = (data && data.items) || [];
-              for (var i = 0; i < items.length; i++) {
-                var item = items[i];
-                if (!item || !sanitizeEntryName(item.name)) continue;
-                if (!curJob.prefix && VAULT_SKIP_AT_ROOT[item.name]) continue;
-                var relPath = curJob.prefix ? (curJob.prefix + '/' + item.name) : item.name;
-                var childDrive = item.driveId || curJob.driveId;
-                if (item.isFolder) {
-                  dirs.push({ path: relPath, id: item.id, childCount: item.childCount || 0 });
-                  queue.push({ driveId: childDrive, id: item.id, prefix: relPath });
-                } else {
-                  var rev = String(item.eTag || item.cTag || item.quickXorHash || item.sha1Hash || (item.lastModifiedDateTime + ':' + (item.size || 0)));
-                  files.push({
-                    path: relPath,
-                    id: item.id,
-                    driveId: childDrive,
-                    size: item.size || 0,
-                    rev: rev,
-                    downloadUrl: item.downloadUrl || '',
-                  });
-                }
-              }
-              nextLink = (data && data.nextLink) || null;
-              progress({ phase: 'tree', dirs: dirs.length, files: files.length, path: curJob.prefix });
+          listFolderPages(meta, job, opts, function (pageFiles, pageDirs, curJob) {
+            for (var i = 0; i < pageDirs.length; i++) {
+              dirs.push(pageDirs[i]);
+              queue.push(pageDirs[i]);
             }
-          })(job).then(function () {
+            for (var j = 0; j < pageFiles.length; j++) {
+              files.push(pageFiles[j]);
+            }
+            progress({ phase: 'tree', dirs: dirs.length, files: files.length, path: curJob.prefix });
+          }).then(function () {
             active--;
             pump();
           }, fail);
@@ -742,7 +851,78 @@
     return { files: files, dirs: dirs };
   }
 
+  function createTransportState(opts) {
+    return {
+      directDisabled: !!(opts && opts.forceProxy),
+      directSuccesses: 0,
+      directConsecNetErrors: 0,
+      directDownloads: 0,
+      proxyDownloads: 0,
+    };
+  }
+
+  function isDirectDownloadCandidate(urlStr) {
+    return typeof urlStr === 'string' && urlStr.indexOf('https://') === 0;
+  }
+
   async function downloadItem(item, meta, opts) {
+    opts = opts || {};
+    var doFetch = getFetch(opts);
+    var transport = opts.transport || createTransportState(opts);
+
+    if (!transport.directDisabled && isDirectDownloadCandidate(item.downloadUrl)) {
+      var directBackoffs = [300, 1000];
+      var retriedNetErr = false;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          var directRes = await doFetch(item.downloadUrl, {
+            method: 'GET',
+            credentials: 'omit',
+          });
+          if (directRes && directRes.ok) {
+            var directBytes = new Uint8Array(await directRes.arrayBuffer());
+            transport.directSuccesses++;
+            transport.directDownloads++;
+            transport.directConsecNetErrors = 0;
+            return directBytes;
+          }
+          if (directRes && directRes.body && typeof directRes.body.cancel === 'function') {
+            directRes.body.cancel().catch(function () {});
+          }
+          if (directRes && (directRes.status === 401 || directRes.status === 403)) {
+            // Expired or rejected tempauth: fall back to proxy (/content) without disabling direct CDN.
+            break;
+          }
+          if (directRes && (directRes.status === 429 || directRes.status === 502 || directRes.status === 503 || directRes.status === 504)) {
+            if (attempt < 2) {
+              var retryAfter = directRes.headers && typeof directRes.headers.get === 'function'
+                ? parseInt(directRes.headers.get('Retry-After'), 10)
+                : NaN;
+              var waitMs = (!isNaN(retryAfter) && retryAfter > 0)
+                ? Math.min(retryAfter * 1000, 5000)
+                : directBackoffs[attempt];
+              await sleep(waitMs);
+              continue;
+            }
+          }
+          break;
+        } catch (_) {
+          if (transport.directSuccesses > 0 && !retriedNetErr) {
+            retriedNetErr = true;
+            await sleep(300);
+            continue;
+          }
+          if (transport.directSuccesses === 0) {
+            transport.directConsecNetErrors++;
+            if (transport.directConsecNetErrors >= 3) {
+              transport.directDisabled = true;
+            }
+          }
+          break;
+        }
+      }
+    }
+
     var res = await fetchWithRetry('/api/onedrive/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -753,12 +933,21 @@
         itemId: item.id,
         mode: meta.mode,
         shareToken: meta.shareToken,
+        badgerToken: meta.badgerToken || '',
       }),
     }, opts);
     if (!res.ok) {
       throw new Error(await readProxyError(res, 'Failed to download ' + item.path));
     }
+    transport.proxyDownloads++;
     return new Uint8Array(await res.arrayBuffer());
+  }
+
+  async function writeBytesToStore(store, relPath, bytes) {
+    if (typeof store.writeFileBytes === 'function') {
+      return store.writeFileBytes(relPath, bytes);
+    }
+    return store.writeFile({ path: relPath, data: bytesToBase64(bytes) });
   }
 
   // ── OPFS clone & progressive background sync ────────────────────────────
@@ -770,6 +959,9 @@
       name: meta.name,
       apiBase: meta.apiBase,
       shareToken: meta.shareToken,
+      badgerToken: meta.badgerToken || '',
+      badgerExpiryMs: meta.badgerExpiryMs || 0,
+      resolvedAt: meta.resolvedAt || 0,
       mode: meta.mode,
       webUrl: meta.webUrl,
       folderKey: meta.folderKey,
@@ -813,6 +1005,171 @@
     return { blocking: blocking, deferred: deferred };
   }
 
+  async function listFastStartTree(meta, opts) {
+    opts = opts || {};
+    var progress = opts.onProgress || function () {};
+    var rootFiles = [];
+    var rootDirs = [];
+    var listedDirIds = {};
+    listedDirIds[meta.id] = true;
+
+    await listFolderPages(meta, { driveId: meta.driveId, id: meta.id, prefix: '' }, opts, function (files, dirs) {
+      for (var i = 0; i < files.length; i++) rootFiles.push(files[i]);
+      for (var j = 0; j < dirs.length; j++) rootDirs.push(dirs[j]);
+      progress({ phase: 'tree', dirs: rootDirs.length, files: rootFiles.length, path: '' });
+    });
+
+    var skipped = [];
+    var discoveredFiles = [];
+    for (var rf = 0; rf < rootFiles.length; rf++) {
+      if ((rootFiles[rf].size || 0) > MAX_FILE_BYTES) skipped.push(rootFiles[rf].path);
+      else discoveredFiles.push(rootFiles[rf]);
+    }
+
+    var pendingDirs = [];
+    var obsidianDir = null;
+    var targetSegs = String(opts.targetNote || '').replace(/^\/+|\/+$/g, '').replace(/\.md$/i, '').split('/').filter(Boolean);
+    var firstTargetSeg = targetSegs.length > 1 ? targetSegs[0].toLowerCase() : '';
+    var targetRootDir = null;
+
+    for (var rd = 0; rd < rootDirs.length; rd++) {
+      var d = rootDirs[rd];
+      var lowerName = String(d.path || '').toLowerCase();
+      if (lowerName === '.obsidian') {
+        obsidianDir = d;
+      } else if (firstTargetSeg && lowerName === firstTargetSeg) {
+        targetRootDir = d;
+      } else {
+        pendingDirs.push(d);
+      }
+    }
+
+    var essentialTasks = [];
+
+    if (obsidianDir) {
+      listedDirIds[obsidianDir.id] = true;
+      essentialTasks.push((async function () {
+        var obsQueue = [obsidianDir];
+        var obsFilesCount = 0;
+        var obsBytes = 0;
+        var active = 0;
+        await new Promise(function (resolve, reject) {
+          var settled = false;
+          function fail(err) {
+            if (settled) return;
+            settled = true;
+            reject(err);
+          }
+          function pump() {
+            if (settled) return;
+            if (active === 0 && obsQueue.length === 0) {
+              settled = true;
+              resolve();
+              return;
+            }
+            while (active < LIST_CONCURRENCY && obsQueue.length > 0) {
+              var job = obsQueue.shift();
+              if (obsFilesCount >= FAST_START_OBSIDIAN_MAX_FILES || obsBytes >= FAST_START_OBSIDIAN_MAX_BYTES) {
+                pendingDirs.push(job);
+                continue;
+              }
+              active++;
+              listFolderPages(meta, job, opts, function (files, dirs) {
+                for (var i = 0; i < files.length; i++) {
+                  if ((files[i].size || 0) > MAX_FILE_BYTES) {
+                    skipped.push(files[i].path);
+                  } else {
+                    discoveredFiles.push(files[i]);
+                    obsFilesCount++;
+                    obsBytes += (files[i].size || 0);
+                  }
+                }
+                for (var j = 0; j < dirs.length; j++) {
+                  if (listedDirIds[dirs[j].id]) continue;
+                  listedDirIds[dirs[j].id] = true;
+                  if (obsFilesCount >= FAST_START_OBSIDIAN_MAX_FILES || obsBytes >= FAST_START_OBSIDIAN_MAX_BYTES) {
+                    pendingDirs.push(dirs[j]);
+                  } else {
+                    obsQueue.push(dirs[j]);
+                  }
+                }
+                progress({ phase: 'tree', dirs: rootDirs.length + pendingDirs.length, files: discoveredFiles.length, path: job.prefix });
+              }).then(function () {
+                active--;
+                pump();
+              }, fail);
+            }
+          }
+          pump();
+        });
+      })());
+    }
+
+    if (targetRootDir) {
+      listedDirIds[targetRootDir.id] = true;
+      essentialTasks.push((async function () {
+        var curDir = targetRootDir;
+        for (var segIdx = 1; segIdx < targetSegs.length && curDir; segIdx++) {
+          var nextSegLower = segIdx < targetSegs.length - 1 ? targetSegs[segIdx].toLowerCase() : '';
+          var matchedNext = null;
+          await listFolderPages(meta, curDir, opts, function (files, dirs) {
+            for (var i = 0; i < files.length; i++) {
+              if ((files[i].size || 0) > MAX_FILE_BYTES) skipped.push(files[i].path);
+              else discoveredFiles.push(files[i]);
+            }
+            for (var j = 0; j < dirs.length; j++) {
+              var subName = dirs[j].path.split('/').pop().toLowerCase();
+              if (nextSegLower && !matchedNext && subName === nextSegLower) {
+                matchedNext = dirs[j];
+                listedDirIds[dirs[j].id] = true;
+              } else if (!listedDirIds[dirs[j].id]) {
+                listedDirIds[dirs[j].id] = true;
+                pendingDirs.push(dirs[j]);
+              }
+            }
+          });
+          curDir = matchedNext;
+        }
+      })());
+    }
+
+    if (essentialTasks.length) {
+      await Promise.all(essentialTasks);
+    }
+
+    var sorted = discoveredFiles.slice().sort(function (a, b) {
+      return comparePriority(a, b, opts.targetNote);
+    });
+    var blocking = [];
+    var deferred = [];
+    var blockingBytes = 0;
+
+    for (var k = 0; k < sorted.length; k++) {
+      var item = sorted[k];
+      var p = priorityScore(item.path, item.size, opts.targetNote);
+      if (p.tier === 0) {
+        blocking.push(item);
+        blockingBytes += item.size || 0;
+        continue;
+      }
+      if (blocking.length < FAST_START_MAX_FILES &&
+          (blockingBytes + (item.size || 0)) <= FAST_START_MAX_BYTES) {
+        blocking.push(item);
+        blockingBytes += item.size || 0;
+      } else {
+        deferred.push(item);
+      }
+    }
+
+    return {
+      blocking: blocking,
+      deferred: deferred,
+      pendingDirs: pendingDirs,
+      skipped: skipped,
+      listedDirIds: listedDirIds,
+    };
+  }
+
   async function syncVault(store, vaultId, opts) {
     opts = opts || {};
     var state = getVaultState(vaultId);
@@ -820,15 +1177,131 @@
       throw new Error('This vault has no OneDrive link configured.');
     }
     var progress = opts.onProgress || function () {};
+    var transport = createTransportState(opts);
+    var dlOpts = { fetchImpl: opts.fetchImpl, transport: transport, forceProxy: opts.forceProxy };
 
-    progress({ phase: 'resolve', done: 0, total: 0 });
-    var meta = await resolveShare(state.shareUrl, opts);
+    var meta = opts.forceResolve ? null : getCachedMeta(state);
+    var usedCachedMeta = !!meta;
+    if (!meta) {
+      progress({ phase: 'resolve', done: 0, total: 0 });
+      meta = await resolveShare(state.shareUrl, opts);
+    }
+
+    var force = !!opts.force;
+    var synced = state.files || {};
+    var isFirstSync = !state.syncedAt && Object.keys(synced).length === 0;
+    var vaultIsEmpty = false;
+    if (isFirstSync) {
+      try {
+        var listing = await store.readdir({ path: '' });
+        vaultIsEmpty = !listing || !listing.files || listing.files.length === 0;
+      } catch (_) {}
+    }
+
+    if (opts.fastStart && vaultIsEmpty && !opts.fullSync && !opts.background) {
+      progress({ phase: 'tree', dirs: 0, files: 0 });
+      var fastTree;
+      try {
+        fastTree = await listFastStartTree(meta, {
+          fetchImpl: opts.fetchImpl,
+          targetNote: opts.targetNote,
+          onProgress: progress,
+        });
+      } catch (err) {
+        if (usedCachedMeta && (err.status === 401 || err.status === 403 || err.status === 404)) {
+          progress({ phase: 'resolve', done: 0, total: 0 });
+          meta = await resolveShare(state.shareUrl, opts);
+          fastTree = await listFastStartTree(meta, {
+            fetchImpl: opts.fetchImpl,
+            targetNote: opts.targetNote,
+            onProgress: progress,
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      var fastBlocking = fastTree.blocking;
+      var fastDeferred = fastTree.deferred;
+      var fastPendingDirs = fastTree.pendingDirs;
+      var fastSkipped = fastTree.skipped;
+      var fastTotal = fastBlocking.length;
+      var fastDone = 0;
+      var fastFiles = {};
+      var fastFailures = [];
+      var fastWritten = 0;
+
+      progress({ phase: 'download', done: 0, total: fastTotal, totalVaultFiles: fastBlocking.length + fastDeferred.length });
+
+      await pool(fastBlocking, transport.directDisabled ? PROXY_CONCURRENCY : CONCURRENCY, async function (item) {
+        try {
+          var bytes = await downloadItem(item, meta, dlOpts);
+          var pair = await Promise.all([sha1Hex(bytes), writeBytesToStore(store, item.path, bytes)]);
+          fastFiles[item.path] = { rev: item.rev, localSha1: pair[0] };
+          fastWritten++;
+        } catch (err) {
+          fastFailures.push({ path: item.path, error: (err && err.message) || String(err) });
+        }
+        fastDone++;
+        progress({ phase: 'download', done: fastDone, total: fastTotal, path: item.path });
+      });
+
+      var fastComplete = fastDeferred.length === 0 && fastPendingDirs.length === 0 && fastFailures.length === 0;
+      var fastState = {
+        shareUrl: state.shareUrl,
+        folderKey: meta.folderKey,
+        name: meta.name,
+        driveId: meta.driveId,
+        itemId: meta.id,
+        apiBase: meta.apiBase,
+        shareToken: meta.shareToken,
+        badgerToken: meta.badgerToken || '',
+        badgerExpiryMs: meta.badgerExpiryMs || 0,
+        resolvedAt: meta.resolvedAt || Date.now(),
+        mode: meta.mode,
+        syncedAt: Date.now(),
+        complete: fastComplete,
+        files: fastFiles,
+      };
+      setVaultState(vaultId, fastState);
+
+      return {
+        written: fastWritten,
+        deleted: 0,
+        unchanged: 0,
+        conflicts: [],
+        skipped: fastSkipped,
+        failures: fastFailures,
+        totalFiles: fastBlocking.length + fastDeferred.length,
+        complete: fastComplete,
+        deferred: fastDeferred,
+        pendingDirs: fastPendingDirs,
+        listedDirIds: fastTree.listedDirIds,
+        meta: buildMetaSnapshot(meta),
+        state: fastState,
+        transportStats: transport,
+      };
+    }
 
     progress({ phase: 'tree', dirs: 0, files: 0 });
-    var tree = await listTree(meta, {
-      fetchImpl: opts.fetchImpl,
-      onProgress: progress,
-    });
+    var tree;
+    try {
+      tree = await listTree(meta, {
+        fetchImpl: opts.fetchImpl,
+        onProgress: progress,
+      });
+    } catch (treeErr) {
+      if (usedCachedMeta && (treeErr.status === 401 || treeErr.status === 403 || treeErr.status === 404)) {
+        progress({ phase: 'resolve', done: 0, total: 0 });
+        meta = await resolveShare(state.shareUrl, opts);
+        tree = await listTree(meta, {
+          fetchImpl: opts.fetchImpl,
+          onProgress: progress,
+        });
+      } else {
+        throw treeErr;
+      }
+    }
 
     var skipped = [];
     var remote = {};
@@ -844,17 +1317,7 @@
     }
 
     progress({ phase: 'scan', done: 0, total: 0 });
-    var force = !!opts.force;
-    var synced = state.files || {};
     var local = {};
-    var isFirstSync = !state.syncedAt && Object.keys(synced).length === 0;
-    var vaultIsEmpty = false;
-    if (isFirstSync) {
-      try {
-        var listing = await store.readdir({ path: '' });
-        vaultIsEmpty = !listing || !listing.files || listing.files.length === 0;
-      } catch (_) {}
-    }
 
     if (!vaultIsEmpty) {
       var existingSet = null;
@@ -952,12 +1415,11 @@
 
     var failures = [];
     var written = 0;
-    await pool(blocking, CONCURRENCY, async function (item) {
+    await pool(blocking, transport.directDisabled ? PROXY_CONCURRENCY : CONCURRENCY, async function (item) {
       try {
-        var bytes = await downloadItem(item, meta, opts);
-        var sha = await sha1Hex(bytes);
-        await store.writeFile({ path: item.path, data: bytesToBase64(bytes) });
-        nextFiles[item.path] = { rev: item.rev, localSha1: sha };
+        var bytes = await downloadItem(item, meta, dlOpts);
+        var pair = await Promise.all([sha1Hex(bytes), writeBytesToStore(store, item.path, bytes)]);
+        nextFiles[item.path] = { rev: item.rev, localSha1: pair[0] };
         written++;
       } catch (err) {
         failures.push({ path: item.path, error: (err && err.message) || String(err) });
@@ -990,6 +1452,9 @@
       itemId: meta.id,
       apiBase: meta.apiBase,
       shareToken: meta.shareToken,
+      badgerToken: meta.badgerToken || '',
+      badgerExpiryMs: meta.badgerExpiryMs || 0,
+      resolvedAt: meta.resolvedAt || Date.now(),
       mode: meta.mode,
       syncedAt: Date.now(),
       complete: complete,
@@ -1007,72 +1472,327 @@
       totalFiles: Object.keys(remote).length,
       complete: complete,
       deferred: deferred,
+      pendingDirs: [],
       meta: buildMetaSnapshot(meta),
       state: nextState,
+      transportStats: transport,
     };
+  }
+
+  function createPacedNotifier(store) {
+    var queue = [];
+    var seen = {};
+    var timer = null;
+    function hasNotify() {
+      return store && typeof store.notifyChange === 'function';
+    }
+    function drainTick() {
+      timer = null;
+      if (!hasNotify()) {
+        queue.length = 0;
+        seen = {};
+        return;
+      }
+      var count = Math.min(NOTIFY_BATCH_SIZE, queue.length);
+      for (var i = 0; i < count; i++) {
+        var p = queue.shift();
+        delete seen[p];
+        try { store.notifyChange(p); } catch (_) {}
+      }
+      if (queue.length) {
+        timer = setTimeout(drainTick, NOTIFY_INTERVAL_MS);
+      }
+    }
+    return {
+      enqueue: function (path) {
+        if (!hasNotify() || !path || seen[path]) return;
+        seen[path] = true;
+        queue.push(path);
+        if (!timer) {
+          timer = setTimeout(drainTick, NOTIFY_INTERVAL_MS);
+        }
+      },
+      flushAll: function () {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (!hasNotify()) {
+          queue.length = 0;
+          seen = {};
+          return;
+        }
+        while (queue.length) {
+          var p = queue.shift();
+          delete seen[p];
+          try { store.notifyChange(p); } catch (_) {}
+        }
+      },
+    };
+  }
+
+  function popSmallestPendingDir(pendingDirs) {
+    if (!pendingDirs.length) return null;
+    var bestIdx = 0;
+    var bestDepth = String(pendingDirs[0].prefix || pendingDirs[0].path || '').split('/').length;
+    var bestSize = pendingDirs[0].size || 0;
+    for (var i = 1; i < pendingDirs.length; i++) {
+      var d = pendingDirs[i];
+      var depth = String(d.prefix || d.path || '').split('/').length;
+      var sz = d.size || 0;
+      if (depth < bestDepth || (depth === bestDepth && sz < bestSize)) {
+        bestIdx = i;
+        bestDepth = depth;
+        bestSize = sz;
+      }
+    }
+    var picked = pendingDirs[bestIdx];
+    pendingDirs.splice(bestIdx, 1);
+    return picked;
   }
 
   async function continueBackgroundSync(store, vaultId, deferredItems, meta, opts) {
     opts = opts || {};
-    var items = Array.isArray(deferredItems) ? deferredItems : [];
+    var items = Array.isArray(deferredItems) ? deferredItems.slice() : [];
+    var pendingDirs = Array.isArray(opts.pendingDirs) ? opts.pendingDirs.slice() : [];
     var progress = opts.onProgress || function () {};
     var state = getVaultState(vaultId) || { shareUrl: '', files: {} };
     var filesMap = Object.assign({}, state.files || {});
     var failures = [];
+    var listFailures = [];
+    var skipped = [];
     var written = 0;
     var done = 0;
+    var discoveredCount = 0;
+    var transport = createTransportState(opts);
+    var metaCopy = Object.assign({}, meta || {});
 
-    if (!items.length) {
+    if (!items.length && !pendingDirs.length) {
       state.complete = true;
       state.files = filesMap;
       setVaultState(vaultId, state);
-      return { written: 0, failures: [], complete: true };
+      return {
+        written: 0,
+        failures: [],
+        skipped: [],
+        totalDiscovered: 0,
+        complete: true,
+        transportStats: transport,
+      };
     }
 
-    progress({ phase: 'background', done: 0, total: items.length, path: '' });
+    var highQ = [];
+    var medQ = [];
+    var lowQ = [];
+    var enqueuedPaths = {};
+    var listedDirIds = Object.assign({}, opts.listedDirIds || {});
 
-    await pool(items, opts.concurrency || BG_CONCURRENCY, async function (item) {
-      try {
-        var bytes = await downloadItem(item, meta, opts);
-        var sha = await sha1Hex(bytes);
-        await store.writeFile({ path: item.path, data: bytesToBase64(bytes) });
-        filesMap[item.path] = { rev: item.rev, localSha1: sha };
-        written++;
-        if (typeof store.notifyChange === 'function') {
-          store.notifyChange(item.path);
-        }
-      } catch (err) {
-        failures.push({ path: item.path, error: (err && err.message) || String(err) });
+    function enqueueFile(item) {
+      if (!item || !item.path || enqueuedPaths[item.path]) return;
+      if ((item.size || 0) > MAX_FILE_BYTES) {
+        skipped.push(item.path);
+        return;
       }
-      done++;
-      if (done % 50 === 0) {
-        state.files = filesMap;
-        state.syncedAt = Date.now();
-        setVaultState(vaultId, state);
+      var existing = readSyncedEntry(filesMap[item.path]);
+      if (existing && existing.rev && existing.rev === item.rev) {
+        return;
       }
-      progress({ phase: 'background', done: done, total: items.length, path: item.path });
-    });
+      enqueuedPaths[item.path] = true;
+      discoveredCount++;
+      var p = priorityScore(item.path, item.size, opts.targetNote);
+      if (p.tier <= 2) highQ.push(item);
+      else if (p.tier === 3) medQ.push(item);
+      else lowQ.push(item);
+    }
 
-    var complete = failures.length === 0;
+    for (var ii = 0; ii < items.length; ii++) {
+      enqueueFile(items[ii]);
+    }
+    for (var di = 0; di < pendingDirs.length; di++) {
+      if (pendingDirs[di] && pendingDirs[di].id) {
+        listedDirIds[pendingDirs[di].id] = true;
+      }
+    }
+
+    var activeListWorkers = 0;
+    var listingDone = (pendingDirs.length === 0);
+    var consumerWaiters = [];
+    function wakeConsumers() {
+      while (consumerWaiters.length) {
+        var r = consumerWaiters.shift();
+        r();
+      }
+    }
+    function popNextDownload() {
+      if (highQ.length) return highQ.shift();
+      if (medQ.length) return medQ.shift();
+      if (lowQ.length) return lowQ.shift();
+      return null;
+    }
+
+    var lastProgressAt = 0;
+    function emitProgress(forceEmit, curPath) {
+      var now = Date.now();
+      if (!forceEmit && (now - lastProgressAt) < PROGRESS_INTERVAL_MS) return;
+      lastProgressAt = now;
+      progress({
+        phase: 'background',
+        done: done,
+        total: discoveredCount,
+        listing: !listingDone,
+        path: curPath || '',
+      });
+    }
+
+    var lastCheckpointAt = Date.now();
+    var dirtySinceCheckpoint = 0;
+    function saveCheckpoint(forceSave) {
+      var now = Date.now();
+      if (!forceSave && (dirtySinceCheckpoint === 0 || (now - lastCheckpointAt) < CHECKPOINT_INTERVAL_MS)) {
+        return;
+      }
+      state.files = filesMap;
+      state.syncedAt = now;
+      if (metaCopy.badgerToken) state.badgerToken = metaCopy.badgerToken;
+      if (metaCopy.badgerExpiryMs) state.badgerExpiryMs = metaCopy.badgerExpiryMs;
+      setVaultState(vaultId, state);
+      lastCheckpointAt = now;
+      dirtySinceCheckpoint = 0;
+    }
+
+    function onLifecycleFlush() {
+      saveCheckpoint(true);
+    }
+    var hasWindowEvents = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+    var hasDocEvents = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
+    function onVisibilityChange() {
+      if (document.visibilityState === 'hidden') saveCheckpoint(true);
+    }
+    if (hasWindowEvents) window.addEventListener('pagehide', onLifecycleFlush);
+    if (hasDocEvents) document.addEventListener('visibilitychange', onVisibilityChange);
+
+    var notifier = createPacedNotifier(store);
+    var dlOpts = { fetchImpl: opts.fetchImpl, transport: transport, forceProxy: opts.forceProxy };
+
+    emitProgress(true, '');
+
+    try {
+      var listingPromise = listingDone
+        ? Promise.resolve()
+        : new Promise(function (resolve) {
+            var settled = false;
+            var listConc = opts.listConcurrency || LIST_CONCURRENCY;
+            function pump() {
+              if (settled) return;
+              if (activeListWorkers === 0 && pendingDirs.length === 0) {
+                settled = true;
+                listingDone = true;
+                wakeConsumers();
+                emitProgress(true, '');
+                resolve();
+                return;
+              }
+              while (activeListWorkers < listConc && pendingDirs.length > 0) {
+                var job = popSmallestPendingDir(pendingDirs);
+                activeListWorkers++;
+                listFolderPages(metaCopy, job, opts, function (files, dirs) {
+                  for (var f = 0; f < files.length; f++) {
+                    enqueueFile(files[f]);
+                  }
+                  for (var d = 0; d < dirs.length; d++) {
+                    if (!listedDirIds[dirs[d].id]) {
+                      listedDirIds[dirs[d].id] = true;
+                      pendingDirs.push(dirs[d]);
+                    }
+                  }
+                  wakeConsumers();
+                  emitProgress(false, job.prefix || job.path || '');
+                }).then(function () {
+                  activeListWorkers--;
+                  pump();
+                }, function (err) {
+                  listFailures.push({
+                    path: (job && (job.prefix || job.path)) || '/',
+                    error: (err && err.message) || String(err),
+                  });
+                  activeListWorkers--;
+                  pump();
+                });
+              }
+            }
+            pump();
+          });
+
+      var maxWorkers = opts.concurrency || BG_CONCURRENCY;
+      var consumerRunners = [];
+      for (var w = 0; w < maxWorkers; w++) {
+        consumerRunners.push((async function (workerId) {
+          while (true) {
+            if (transport.directDisabled && workerId >= PROXY_CONCURRENCY) {
+              break;
+            }
+            var item = popNextDownload();
+            if (!item) {
+              if (listingDone) break;
+              await new Promise(function (resolve) { consumerWaiters.push(resolve); });
+              continue;
+            }
+            try {
+              var bytes = await downloadItem(item, metaCopy, dlOpts);
+              var pair = await Promise.all([sha1Hex(bytes), writeBytesToStore(store, item.path, bytes)]);
+              filesMap[item.path] = { rev: item.rev, localSha1: pair[0] };
+              written++;
+              dirtySinceCheckpoint++;
+              notifier.enqueue(item.path);
+            } catch (err) {
+              failures.push({ path: item.path, error: (err && err.message) || String(err) });
+            }
+            done++;
+            saveCheckpoint(false);
+            emitProgress(false, item.path);
+          }
+        })(w));
+      }
+
+      await Promise.all([listingPromise, Promise.all(consumerRunners)]);
+    } finally {
+      if (hasWindowEvents) window.removeEventListener('pagehide', onLifecycleFlush);
+      if (hasDocEvents) document.removeEventListener('visibilitychange', onVisibilityChange);
+      notifier.flushAll();
+    }
+
+    var complete = failures.length === 0 && listFailures.length === 0;
     state.files = filesMap;
     state.syncedAt = Date.now();
     state.complete = complete;
+    if (metaCopy.badgerToken) state.badgerToken = metaCopy.badgerToken;
+    if (metaCopy.badgerExpiryMs) state.badgerExpiryMs = metaCopy.badgerExpiryMs;
     setVaultState(vaultId, state);
+    emitProgress(true, '');
 
     return {
       written: written,
-      failures: failures,
+      failures: failures.concat(listFailures),
+      skipped: skipped,
+      totalDiscovered: discoveredCount,
       complete: complete,
+      transportStats: transport,
     };
   }
 
   var api = {
     ROUTE_PREFIX: ROUTE_PREFIX,
     MAX_FILE_BYTES: MAX_FILE_BYTES,
+    LIST_CONCURRENCY: LIST_CONCURRENCY,
+    CONCURRENCY: CONCURRENCY,
+    BG_CONCURRENCY: BG_CONCURRENCY,
+    PROXY_CONCURRENCY: PROXY_CONCURRENCY,
     FULL_SYNC_MAX_FILES: FULL_SYNC_MAX_FILES,
     FULL_SYNC_MAX_BYTES: FULL_SYNC_MAX_BYTES,
     INITIAL_SYNC_MAX_FILES: INITIAL_SYNC_MAX_FILES,
     INITIAL_SYNC_MAX_BYTES: INITIAL_SYNC_MAX_BYTES,
+    FAST_START_MAX_FILES: FAST_START_MAX_FILES,
+    FAST_START_MAX_BYTES: FAST_START_MAX_BYTES,
     isOneDriveRoute: isOneDriveRoute,
     isAllowedShareHost: isAllowedShareHost,
     encodeNotePath: encodeNotePath,

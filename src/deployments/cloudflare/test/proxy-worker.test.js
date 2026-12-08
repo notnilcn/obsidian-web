@@ -693,4 +693,89 @@ describe('handleOneDriveProxy — SSRF guards & mocked OneDrive API flow', () =>
     const rProxy = await handleProxy(postRequestFromIp('77.0.0.1', { url: 'https://evil.com/x' }), makeCtx());
     expect(rProxy.status).toBe(403);
   });
+
+  test('OneDrive proxy returns badgerToken, uses $top=2000, accepts client badgerToken on cold isolate, rejects CRLF tokens, and refreshes on 401', async () => {
+    const realFetch = globalThis.fetch;
+    __resetBadgerTokenForTest();
+    let badgerFetches = 0;
+    let seenListUrl = '';
+    let seenAuthHeaders = [];
+    let failOnce = true;
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s === 'https://api-badgerp.svc.ms/v1.0/token') {
+        badgerFetches++;
+        return new Response(JSON.stringify({
+          authScheme: 'Badger',
+          token: 'cf-server-tok-' + badgerFetches + '-abcdefghij',
+          expiryTimeUtc: new Date(Date.now() + 3600_000).toISOString(),
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (s.includes('/shares/') && s.endsWith('/driveItem')) {
+        return new Response(JSON.stringify({
+          '@odata.context': 'https://my.microsoftpersonalcontent.com/personal/abc/_api/v2.0/$metadata#items/$entity',
+          id: 'item-root',
+          name: 'Shared Vault',
+          folder: { childCount: 0 },
+          parentReference: { driveId: 'drive-abc' },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (s.includes('/drives/drive-abc/items/item-root/children')) {
+        seenListUrl = s;
+        seenAuthHeaders.push(init && init.headers && init.headers.Authorization);
+        if (failOnce) {
+          failOnce = false;
+          return new Response('expired', { status: 401 });
+        }
+        return new Response(JSON.stringify({ value: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error('unexpected fetch: ' + s);
+    };
+
+    try {
+      const rResolve = await handleOneDriveProxy(postOneDrive('/api/onedrive/resolve', {
+        url: 'https://1drv.ms/f/c/0123456789abcdef/FakeShareId?e=AbC123',
+      }), makeCtx());
+      expect(rResolve.status).toBe(200);
+      const resolved = await rResolve.json();
+      expect(resolved.badgerToken).toBe('cf-server-tok-1-abcdefghij');
+      expect(resolved.badgerExpiryMs).toBeGreaterThan(Date.now());
+      expect(badgerFetches).toBe(1);
+
+      // Simulate cold isolate by clearing server token cache, then pass client badgerToken
+      __resetBadgerTokenForTest();
+      const clientTok = 'client-warm-badger-token-1234567890';
+      const rList = await handleOneDriveProxy(postOneDrive('/api/onedrive/list', {
+        apiBase: resolved.apiBase,
+        driveId: resolved.driveId,
+        itemId: resolved.id,
+        mode: resolved.mode,
+        badgerToken: clientTok,
+      }), makeCtx());
+      expect(rList.status).toBe(200);
+      const listed = await rList.json();
+      expect(seenListUrl).toContain('$top=2000');
+      expect(seenAuthHeaders[0]).toBe('Badger ' + clientTok);
+      expect(badgerFetches).toBe(2); // fetched only after 401 refresh
+      expect(listed.badgerToken).toBe('cf-server-tok-2-abcdefghij');
+
+      // Malformed / CRLF token on cold isolate must be ignored cleanly
+      __resetBadgerTokenForTest();
+      seenAuthHeaders = [];
+      const rBadTok = await handleOneDriveProxy(postOneDrive('/api/onedrive/list', {
+        apiBase: resolved.apiBase,
+        driveId: resolved.driveId,
+        itemId: resolved.id,
+        mode: resolved.mode,
+        badgerToken: 'bad-tok\r\nX-Evil: 1',
+      }), makeCtx());
+      expect(rBadTok.status).toBe(200);
+      expect(badgerFetches).toBe(3);
+      expect(seenAuthHeaders[0]).toBe('Badger cf-server-tok-3-abcdefghij');
+    } finally {
+      globalThis.fetch = realFetch;
+      __resetBadgerTokenForTest();
+    }
+  });
 });

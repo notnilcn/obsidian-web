@@ -152,3 +152,99 @@ test('OneDrive Express router resolves, lists, and streams binary downloads accu
   const got = Buffer.from(await rDl.arrayBuffer());
   assert.deepEqual(got, binBytes);
 });
+
+test('OneDrive Express router uses $top=2000, accepts valid client badgerToken on cold instance, rejects CRLF tokens, and refreshes on 401', async (t) => {
+  let badgerCalls = 0;
+  let seenAuth = [];
+  let seenListUrl = '';
+  let failFirstListWith401 = true;
+
+  const mockFetch = async (url, init) => {
+    const s = String(url);
+    if (s === 'https://api-badgerp.svc.ms/v1.0/token') {
+      badgerCalls++;
+      return new Response(JSON.stringify({
+        authScheme: 'Badger',
+        token: 'server-tok-' + badgerCalls + '-abcdefghijklmnop',
+        expiryTimeUtc: new Date(Date.now() + 3600_000).toISOString(),
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (s.includes('/shares/') && s.endsWith('/driveItem')) {
+      return new Response(JSON.stringify({
+        '@odata.context': 'https://my.microsoftpersonalcontent.com/personal/xyz/_api/v2.0/$metadata#items/$entity',
+        id: 'root-id',
+        name: 'Vault',
+        folder: { childCount: 0 },
+        parentReference: { driveId: 'drv-xyz' },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (s.includes('/drives/drv-xyz/items/root-id/children')) {
+      seenListUrl = s;
+      seenAuth.push(init && init.headers && init.headers.Authorization);
+      if (failFirstListWith401) {
+        failFirstListWith401 = false;
+        return new Response('unauthorized', { status: 401 });
+      }
+      return new Response(JSON.stringify({ value: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error('unexpected fetch: ' + s);
+  };
+
+  // Router 1: resolve returns badgerToken
+  const srv1 = await startRouterServer(mockFetch);
+  t.after(srv1.close);
+  const resResolve = await fetch(srv1.baseUrl + '/api/onedrive/resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: 'https://1drv.ms/f/c/0123456789abcdef/Fake?e=1' }),
+  });
+  assert.equal(resResolve.status, 200);
+  const resolved = await resResolve.json();
+  assert.ok(resolved.badgerToken);
+  assert.ok(resolved.badgerExpiryMs > Date.now());
+  assert.equal(badgerCalls, 1);
+
+  // Router 2: cold instance with no cached token; supplied valid badgerToken skips initial token fetch, then 401 refreshes
+  const srv2 = await startRouterServer(mockFetch);
+  t.after(srv2.close);
+  const validClientTok = 'client-supplied-badger-token-0123456789';
+  const resList = await fetch(srv2.baseUrl + '/api/onedrive/list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      apiBase: resolved.apiBase,
+      driveId: resolved.driveId,
+      itemId: resolved.id,
+      mode: resolved.mode,
+      badgerToken: validClientTok,
+    }),
+  });
+  assert.equal(resList.status, 200);
+  const listData = await resList.json();
+  assert.match(seenListUrl, /\$top=2000/);
+  assert.equal(seenAuth[0], 'Badger ' + validClientTok);
+  assert.equal(badgerCalls, 2);
+  assert.equal(listData.badgerToken, 'server-tok-2-abcdefghijklmnop');
+
+  // Router 3: cold instance rejects CRLF / header-injection badgerToken and falls back cleanly to server token
+  const srv3 = await startRouterServer(mockFetch);
+  t.after(srv3.close);
+  seenAuth = [];
+  const resInj = await fetch(srv3.baseUrl + '/api/onedrive/list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      apiBase: resolved.apiBase,
+      driveId: resolved.driveId,
+      itemId: resolved.id,
+      mode: resolved.mode,
+      badgerToken: 'bad-tok\r\nX-Injected: evil',
+    }),
+  });
+  assert.equal(resInj.status, 200);
+  assert.equal(badgerCalls, 3);
+  assert.equal(seenAuth[0], 'Badger server-tok-3-abcdefghijklmnop');
+});
