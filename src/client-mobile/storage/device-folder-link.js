@@ -1,12 +1,16 @@
 /**
- * device-folder-link.js — "/on-this-device/<path>" local folder & UNC network
- * drive deep-link parser, normalizer, and URL builder.
+ * device-folder-link.js — local folder & UNC network drive deep-link parser,
+ * normalizer, and URL builder.
  *
  * Allows opening local folders (Windows drive paths, POSIX paths) and Windows
  * UNC network shares (\\server\share\...) via shareable URLs of the form:
- *   /on-this-device/<path-to-vault>[?note=<notePath>]
- *   /on-this-device/unc/<server>/<share>/<path...>[?note=<notePath>]
- *   /on-this-device?path=<path-to-vault>[&note=<notePath>]
+ *   /vault/<drive>/<path...>[?note=<notePath>]
+ *   /vault/unc/<server>/<share>/<path...>[?note=<notePath>]
+ *   /vault/<posix-path...>[?note=<notePath>]
+ *   /vault?path=<path-to-vault>[&note=<notePath>]
+ *
+ * Legacy /on-this-device/<path> URLs are also supported and normalized onto
+ * the same path representation.
  *
  * Pure module (no DOM dependencies beyond URLSearchParams; safe under node:test
  * and in the browser). Attaches to window.__owDeviceFolderLink in the browser;
@@ -17,10 +21,16 @@
   'use strict';
 
   var ROUTE_PREFIX = '/on-this-device';
+  var VAULT_PREFIX = '/vault';
 
   function isDeviceFolderRoute(pathname) {
     if (typeof pathname !== 'string') return false;
     return pathname === ROUTE_PREFIX || pathname.indexOf(ROUTE_PREFIX + '/') === 0;
+  }
+
+  function isVaultRoute(pathname) {
+    if (typeof pathname !== 'string') return false;
+    return pathname === VAULT_PREFIX || pathname.indexOf(VAULT_PREFIX + '/') === 0;
   }
 
   function encodeNotePath(note) {
@@ -269,13 +279,155 @@
     return url;
   }
 
+  function looksLikeVaultHashId(seg) {
+    return /^[0-9a-f]{16}$/i.test(seg) || seg === '0000demo0000demo';
+  }
+
+  function parseVaultFolderLink(pathname, search, opts) {
+    if (!isVaultRoute(pathname)) return null;
+
+    var isKnownVaultId = (opts && typeof opts.isKnownVaultId === 'function')
+      ? opts.isKnownVaultId
+      : function () { return false; };
+
+    var queryPath = '';
+    var rawNote = '';
+    try {
+      var params = new URLSearchParams(String(search || ''));
+      queryPath = params.get('path') || '';
+      rawNote = params.get('note') || '';
+    } catch (_) { /* ignore malformed query */ }
+
+    var noteSegs = [];
+    if (rawNote) {
+      var rawNoteParts = String(rawNote).split('/');
+      for (var n = 0; n < rawNoteParts.length; n++) {
+        if (rawNoteParts[n]) noteSegs.push(rawNoteParts[n]);
+      }
+    }
+    var note = noteSegs.join('/');
+    var encodedNote = encodeNotePath(note);
+
+    var rest = pathname.slice(VAULT_PREFIX.length);
+    var parsed = null;
+
+    if (rest === '' || rest === '/') {
+      if (!queryPath) return null;
+      parsed = parseDevicePath(queryPath);
+      return parsed ? Object.assign({}, parsed, { note: note, encodedNote: encodedNote }) : null;
+    }
+
+    var afterSlash = rest.slice(1);
+    if (afterSlash.charAt(0) === '/' || afterSlash.charAt(0) === '\\') {
+      var body = afterSlash.replace(/^[\\/]+/, '');
+      if (!body) return null;
+      var decoded = decodePathString(body);
+      if (decoded === null) return null;
+      if (/^[A-Za-z]:(?:[\\/]|$)/.test(decoded)) {
+        parsed = parseDevicePath(decoded);
+      } else {
+        parsed = parseDevicePath('\\\\' + decoded);
+      }
+      if (!parsed) return null;
+      return Object.assign({}, parsed, { note: note, encodedNote: encodedNote });
+    }
+
+    var rawSegs = afterSlash.split('/');
+    var decodedSegs = [];
+    for (var i = 0; i < rawSegs.length; i++) {
+      try {
+        decodedSegs.push(decodeURIComponent(rawSegs[i]));
+      } catch (_) {
+        return null;
+      }
+    }
+    while (decodedSegs.length && decodedSegs[decodedSegs.length - 1] === '') {
+      decodedSegs.pop();
+    }
+    if (!decodedSegs.length) return null;
+
+    var firstSeg = decodedSegs[0];
+    var decodedJoined = decodedSegs.join('/');
+
+    if (/^(?:\\\\|\/\/)/.test(decodedJoined)) {
+      parsed = parseDevicePath(decodedJoined);
+    } else if (/^unc$/i.test(firstSeg)) {
+      if (isKnownVaultId(firstSeg)) return null;
+      if (decodedSegs.length < 3) return null;
+      parsed = parseDevicePath('\\\\' + decodedSegs.slice(1).join('\\'));
+    } else if (/^[A-Za-z]:(?:[\\/]|$)/.test(firstSeg)) {
+      parsed = parseDevicePath(decodedJoined);
+    } else if (/^[A-Za-z]$/.test(firstSeg)) {
+      if (isKnownVaultId(firstSeg)) return null;
+      var restWin = decodedSegs.slice(1).join('/');
+      parsed = parseDevicePath(firstSeg + ':/' + restWin);
+    } else {
+      // Multi-segment POSIX folder path (e.g. /vault/Users/alice/vault).
+      // Single segments, known vault IDs, and 16-hex vault hashes stay on
+      // /vault/<id>[/<note>] rather than being treated as POSIX folders.
+      if (decodedSegs.length < 2) return null;
+      if (isKnownVaultId(firstSeg) || looksLikeVaultHashId(firstSeg)) return null;
+      parsed = parseDevicePath(decodedJoined);
+    }
+
+    if (!parsed) return null;
+    return Object.assign({}, parsed, { note: note, encodedNote: encodedNote });
+  }
+
+  function buildVaultFolderUrl(devicePath, note) {
+    var p = parseDevicePath(devicePath);
+    if (!p) return null;
+
+    var url;
+    if (p.kind === 'unc') {
+      var uncParts = [];
+      for (var i = 0; i < p.segments.length; i++) {
+        uncParts.push(encodeURIComponent(p.segments[i]));
+      }
+      url = VAULT_PREFIX + '/unc/' + uncParts.join('/');
+    } else if (p.kind === 'windows') {
+      var driveLetter = p.segments[0].replace(/:$/, '');
+      var winParts = [];
+      for (var j = 1; j < p.segments.length; j++) {
+        winParts.push(encodeURIComponent(p.segments[j]));
+      }
+      url = VAULT_PREFIX + '/' + driveLetter + (winParts.length ? '/' + winParts.join('/') : '');
+    } else {
+      // POSIX paths whose first segment would collide with UNC, a Windows drive
+      // letter, a vault hash, or a single-segment vault ID use /vault?path= so
+      // they round-trip unambiguously as POSIX.
+      if (p.segments.length < 2 ||
+          /^unc$/i.test(p.segments[0]) ||
+          /^[A-Za-z]:?$/.test(p.segments[0]) ||
+          looksLikeVaultHashId(p.segments[0])) {
+        url = VAULT_PREFIX + '?path=' + encodeURIComponent(p.displayPath);
+      } else {
+        var posixParts = [];
+        for (var k = 0; k < p.segments.length; k++) {
+          posixParts.push(encodeURIComponent(p.segments[k]));
+        }
+        url = VAULT_PREFIX + '/' + posixParts.join('/');
+      }
+    }
+
+    if (note) {
+      var encNote = encodeNotePath(note);
+      if (encNote) {
+        url += (url.indexOf('?') === -1 ? '?note=' : '&note=') + encNote;
+      }
+    }
+    return url;
+  }
+
   var api = {
     isDeviceFolderRoute: isDeviceFolderRoute,
     parseDevicePath: parseDevicePath,
     parseDeviceFolderLink: parseDeviceFolderLink,
+    parseVaultFolderLink: parseVaultFolderLink,
     normalizeDevicePath: normalizeDevicePath,
     extractVaultName: extractVaultName,
     buildDeviceFolderUrl: buildDeviceFolderUrl,
+    buildVaultFolderUrl: buildVaultFolderUrl,
     encodeNotePath: encodeNotePath,
   };
 

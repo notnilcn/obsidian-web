@@ -632,3 +632,154 @@ test('installPluginManagerHook & ensureBundledPluginsEnabled bypass Restricted M
   assert.ok(loadedPlugins['vscode-editor']);
   assert.equal(loadedPlugins['third-party-plugin'], undefined);
 });
+
+test('vault-installed plugin isolation prevents bundled files from mixing/clashing, while data.json-only dirs still use bundled files', async () => {
+  const manifest = {
+    plugins: [
+      {
+        id: 'vscode-editor',
+        version: '1.0.5',
+        enabled: true,
+        files: [
+          { name: 'manifest.json', size: 40, binary: false },
+          { name: 'main.js', size: 20, binary: false },
+          { name: 'styles.css', size: 10, binary: false },
+          { name: 'extra-bundled.wasm', size: 8, binary: true },
+        ],
+      },
+      {
+        id: 'office-suite',
+        version: '1.4.1',
+        enabled: true,
+        files: [
+          { name: 'manifest.json', size: 40, binary: false },
+          { name: 'main.js', size: 20, binary: false },
+        ],
+      },
+    ],
+  };
+
+  const fileBytes = new Map([
+    ['vscode-editor/manifest.json', new TextEncoder().encode(JSON.stringify({ id: 'vscode-editor', version: '1.0.5' }))],
+    ['vscode-editor/main.js', new TextEncoder().encode('// bundled vscode')],
+    ['vscode-editor/styles.css', new TextEncoder().encode('/* bundled */')],
+    ['vscode-editor/extra-bundled.wasm', new Uint8Array([0x00, 0x61, 0x73, 0x6d])],
+    ['office-suite/manifest.json', new TextEncoder().encode(JSON.stringify({ id: 'office-suite', version: '1.4.1' }))],
+    ['office-suite/main.js', new TextEncoder().encode('// bundled office')],
+  ]);
+
+  const fakeFetch = makeFakeFetchForManifestAndFiles(manifest, fileBytes);
+  const overlay = createBundledPluginsOverlay({
+    fetchImpl: fakeFetch.fetch,
+    storage: makeMemoryStorage(),
+  });
+  await overlay.loadManifest({ vaultId: 'docs-vault' });
+
+  // Vault already has vscode-editor installed (its own manifest.json + main.js, NO extra-bundled.wasm),
+  // and only has data.json for office-suite (settings only, NOT installed in vault).
+  const backend = makeFakeVaultBackend({
+    '.obsidian/plugins/vscode-editor/manifest.json': JSON.stringify({ id: 'vscode-editor', version: '2.0.0-custom' }),
+    '.obsidian/plugins/vscode-editor/main.js': '// vault vscode 2.0',
+    '.obsidian/plugins/vscode-editor/data.json': '{"theme":"dark"}',
+    '.obsidian/plugins/office-suite/data.json': '{"zoom":1}',
+  });
+
+  await overlay.readdir('.obsidian/plugins', {}, () => backend.readdir('.obsidian/plugins'));
+
+  // 1. Vault-installed vscode-editor: readdir must NOT inject bundled styles.css or extra-bundled.wasm
+  const vsDir = await overlay.readdir(
+    '.obsidian/plugins/vscode-editor',
+    {},
+    () => backend.readdir('.obsidian/plugins/vscode-editor'),
+  );
+  assert.deepEqual(
+    vsDir.files.map((f) => f.name).sort(),
+    ['data.json', 'main.js', 'manifest.json'],
+  );
+
+  // stat/readFile for a file that exists only in the bundle must NOT fall back for a vault-installed plugin
+  await assert.rejects(
+    overlay.stat(
+      '.obsidian/plugins/vscode-editor/extra-bundled.wasm',
+      {},
+      () => backend.stat('.obsidian/plugins/vscode-editor/extra-bundled.wasm'),
+    ),
+    (err) => err && err.code === 'ENOENT',
+  );
+  await assert.rejects(
+    overlay.readFile(
+      '.obsidian/plugins/vscode-editor/extra-bundled.wasm',
+      {},
+      () => backend.readFile('.obsidian/plugins/vscode-editor/extra-bundled.wasm', {}),
+    ),
+    (err) => err && err.code === 'ENOENT',
+  );
+
+  // 2. data.json-only office-suite: NOT vault-installed, so bundled manifest.json & main.js ARE overlaid
+  const osDir = await overlay.readdir(
+    '.obsidian/plugins/office-suite',
+    {},
+    () => backend.readdir('.obsidian/plugins/office-suite'),
+  );
+  assert.deepEqual(
+    osDir.files.map((f) => f.name).sort(),
+    ['data.json', 'main.js', 'manifest.json'],
+  );
+  const osMain = await overlay.readFile(
+    '.obsidian/plugins/office-suite/main.js',
+    { encoding: 'utf8' },
+    () => backend.readFile('.obsidian/plugins/office-suite/main.js', { encoding: 'utf8' }),
+  );
+  assert.equal(osMain.data, '// bundled office');
+});
+
+test('installPluginManagerHook & ensureBundledPluginsEnabled deduplicate concurrent loadPlugin calls (no double-load clash)', async () => {
+  const manifest = {
+    plugins: [
+      { id: 'vscode-editor', version: '1.0.5', enabled: true, files: ['manifest.json', 'main.js'] },
+    ],
+  };
+  const fakeFetch = makeFakeFetchForManifestAndFiles(manifest, new Map());
+  const overlay = createBundledPluginsOverlay({
+    fetchImpl: fakeFetch.fetch,
+    storage: makeMemoryStorage(),
+  });
+  await overlay.loadManifest({ vaultId: 'docs-vault' });
+
+  let loadCount = 0;
+  let releaseFirstLoad;
+  const firstLoadGate = new Promise((r) => { releaseFirstLoad = r; });
+
+  const pm = {
+    manifests: {
+      'vscode-editor': { id: 'vscode-editor', isDesktopOnly: false },
+    },
+    plugins: {},
+    enabledPlugins: new Set(['vscode-editor']),
+    isEnabled() { return true; },
+    async loadPlugin(id) {
+      loadCount++;
+      await firstLoadGate;
+      this.plugins[id] = { id, instance: loadCount };
+      return this.plugins[id];
+    },
+    async enablePlugin(id) {
+      const loaded = await this.loadPlugin(id);
+      return !!loaded;
+    },
+  };
+
+  overlay.installPluginManagerHook(pm);
+
+  // Simulate Obsidian's own startup starting loadPlugin('vscode-editor') (slow async read)
+  const p1 = pm.loadPlugin('vscode-editor');
+  // While p1 is still in flight, ensureBundledPluginsEnabled AND a second enablePlugin fire
+  const p2 = overlay.ensureBundledPluginsEnabled({ plugins: pm }, 'docs-vault');
+  const p3 = pm.enablePlugin('vscode-editor');
+
+  releaseFirstLoad();
+  await Promise.all([p1, p2, p3]);
+
+  assert.equal(loadCount, 1, 'plugin must only be instantiated once even under concurrent startup + ensureBundledPluginsEnabled');
+  assert.equal(pm.plugins['vscode-editor'].instance, 1);
+});

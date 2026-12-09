@@ -46,14 +46,48 @@ const MOBILE_SCRIPTS = [
   //   /starter    → מסך-בחירה, מתעלם מ-auto-resume (mobile-selected-vault/lastVaultId)
   //   כל path אחר (/, /mobile וכו') → entry: יש כספת-אחרונה → /vault/<id>; אחרת → /starter
   var __owPath = location.pathname;
+  // DEMO_ID — defined before routing so both /vault/<folder> disambiguation
+  // and the entry-routing block below can reference it.
+  var DEMO_ID = (window.__owConfig && window.__owConfig.demoVault && window.__owConfig.demoVault.id) || '0000demo0000demo';
+
+  function isKnownVaultId(id) {
+    if (!id) return false;
+    if (id === DEMO_ID) return true;
+    if (window.__owLocalVaults && window.__owLocalVaults.get(id)) return true;
+    try {
+      var known = JSON.parse(localStorage.getItem('ow-known-vault-ids') || '[]');
+      if (known.indexOf(id) !== -1) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  // '/vault/<folder-location>[?note=<note>]' — local folder or UNC network
+  // drive vault URL (e.g. /vault/C/Users/alice/vault or /vault/unc/server/share/docs).
+  var __owVaultFolderLink = window.__owDeviceFolderLink &&
+    typeof window.__owDeviceFolderLink.parseVaultFolderLink === 'function'
+    ? window.__owDeviceFolderLink.parseVaultFolderLink(__owPath, location.search, {
+        isKnownVaultId: isKnownVaultId,
+      })
+    : null;
+  var __owExistingFolderVault = (__owVaultFolderLink && window.__owLocalVaults)
+    ? window.__owLocalVaults.findByDevicePath(__owVaultFolderLink.normalizedPath)
+    : null;
+
   // vault-note-deeplink §3א: מפריד id (סגמנט יחיד — ids אמיתיים הם hashים בלי
   // slash) מ-note-path (רב-סגמנטי, עשוי לכלול slashים — Features/Tags וכו').
-  var __owVaultMatch = __owPath.match(/^\/vault\/([^/]+)(?:\/(.*))?$/);
-  var VAULT_ID = __owVaultMatch ? decodeURIComponent(__owVaultMatch[1]) : '';
+  var __owVaultMatch = __owVaultFolderLink ? null : __owPath.match(/^\/vault\/([^/]+)(?:\/(.*))?$/);
+  var VAULT_ID = __owVaultFolderLink
+    ? (__owExistingFolderVault ? __owExistingFolderVault.id : '')
+    : (__owVaultMatch ? decodeURIComponent(__owVaultMatch[1]) : '');
   // פענוח פר-סגמנט (שומר slashים כמפרידי-נתיב, מפענח תווים מקודדים בתוך שם).
-  var NOTE_PATH = (__owVaultMatch && __owVaultMatch[2])
-                    ? __owVaultMatch[2].split('/').map(decodeURIComponent).join('/')
-                    : '';
+  var NOTE_PATH = __owVaultFolderLink
+    ? __owVaultFolderLink.note
+    : ((__owVaultMatch && __owVaultMatch[2])
+        ? __owVaultMatch[2].split('/').map(decodeURIComponent).join('/')
+        : '');
+  var __owRawNoteFromUrl = __owVaultFolderLink
+    ? __owVaultFolderLink.encodedNote
+    : ((__owVaultMatch && __owVaultMatch[2]) ? __owVaultMatch[2] : '');
   var forceStarter = (__owPath === '/starter');
   // '/github/<owner>/<repo>[/<note>]' — the shareable vault URL (see
   // storage/github-repo.js parseShareLink, and the routing block below).
@@ -98,17 +132,28 @@ const MOBILE_SCRIPTS = [
     return null;
   }
 
-  // vaultUrl(id, rawNote) — the one place '/vault/<id>[/<note>]' is spelled.
-  // `rawNote` is ALREADY percent-encoded per segment (it comes straight out of
-  // a location.pathname, e.g. the share-link route below) and is appended
-  // verbatim: that is exactly the encoding the /vault/<id>/<note> parser at the
-  // top of this file expects, so decoding it here only to re-encode it could
-  // not produce a different string — only a chance to produce a wrong one.
+  // vaultUrl(id, rawNote) — the one place a vault URL is built.
+  // For vaults with a known local/UNC folder location (`devicePath`), emits
+  // `/vault/<folder-location>[?note=<encodedNote>]` instead of `/vault/<hash>`.
+  // For all other vaults, emits `/vault/<id>[/<rawNote>]`.
+  // `rawNote` is ALREADY percent-encoded per segment.
   function vaultUrl(id, rawNote) {
+    var entry = window.__owLocalVaults && window.__owLocalVaults.get(id);
+    if (entry && entry.devicePath && window.__owDeviceFolderLink &&
+        typeof window.__owDeviceFolderLink.buildVaultFolderUrl === 'function') {
+      var decodedNote = rawNote
+        ? String(rawNote).split('/').map(function (s) {
+            try { return decodeURIComponent(s); } catch (_) { return s; }
+          }).join('/')
+        : '';
+      var folderUrl = window.__owDeviceFolderLink.buildVaultFolderUrl(entry.devicePath, decodedNote);
+      if (folderUrl) return folderUrl;
+    }
     var u = '/vault/' + encodeURIComponent(id);
     if (rawNote) u += '/' + rawNote;
     return u;
   }
+  window.__owVaultUrl = vaultUrl;
 
   // navigateToVault — path-based, **אבסולוטי** (brief §3ב): '/vault/<id>' הוא
   // עכשיו מקור-האמת ל-URL, גלוי ונשאר (ניתן-לשיתוף/סימניה) — לא תלוי יותר
@@ -130,13 +175,6 @@ const MOBILE_SCRIPTS = [
     window.__owVaultNavPending = true;
     location.href = vaultUrl(id, rawNote);
   }
-
-  // DEMO_ID — הועלה לכאן, לפני בלוק ניתוב-הכניסה למטה (docs/plans/
-  // demo-origin-split.md §4 Commit 2, 🔴 אילוץ סדר): הבלוק הזה משתמש בו
-  // כדי להפנות ישירות לכספת הדמו כשאין VAULT_ID/כספת-אחרונה ו-autoOpen
-  // דולק. ensureDemo() והקריאה `if (VAULT_ID === DEMO_ID) ensureDemo();`
-  // (§3ג) נשארות במקומן למטה — רק ההגדרה הועלתה, לא הלוגיקה שתלויה בה.
-  var DEMO_ID = (window.__owConfig && window.__owConfig.demoVault && window.__owConfig.demoVault.id) || '0000demo0000demo';
 
   // מודל הנייטיב: 'mobile-selected-vault' = "כספת פתוחה/נבחרה" — מקור-האמת
   // (Bug 1, brief §0/§3א). היעדרו פירושו native close/"ניהול כספות" (quick
@@ -172,8 +210,12 @@ const MOBILE_SCRIPTS = [
     // would otherwise see an empty VAULT_ID and bounce to /starter.
     openGithubShareLink(__owShareLink);
     return;   // async from here — nothing else in this tick applies
+  } else if (__owVaultFolderLink && !VAULT_ID) {
+    // ── /vault/<folder-location> (not yet registered on this browser) ───────
+    openDeviceFolderLink(__owVaultFolderLink);
+    return;   // async/UI from here — nothing else in this tick applies
   } else if (__owIsDeviceRoute) {
-    // ── /on-this-device[/<path>] — local & UNC folder vault route ───────────
+    // ── /on-this-device[/<path>] — legacy alias for local & UNC folder route ─
     openDeviceFolderLink(__owDeviceLink);
     return;   // async/UI from here — nothing else in this tick applies
   } else if (__owIsOneDriveRoute) {
@@ -185,7 +227,7 @@ const MOBILE_SCRIPTS = [
     var resumeId = sel ? (owNativeVaultIdFromValue(sel) || localStorage.getItem('obsidian-web:lastVaultId') || '') : '';
     if (!sel) localStorage.removeItem('obsidian-web:lastVaultId');
     if (resumeId) {
-      location.replace('/vault/' + encodeURIComponent(resumeId));
+      location.replace(vaultUrl(resumeId));
     } else {
       // Single-repository deployment (deploy-config `defaultRepo`) — the bare
       // origin IS a repository, so a first-time visitor lands in it instead of
@@ -276,6 +318,12 @@ const MOBILE_SCRIPTS = [
   // can I do with it?" keeps asking VAULT_TYPE. Registry entries written
   // before the field existed derive it (local-vault-registry.js storageOf).
   var __owV = window.__owLocalVaults && window.__owLocalVaults.get(VAULT_ID);
+  if (VAULT_ID && __owV && __owV.devicePath) {
+    var __owCanonicalUrl = vaultUrl(VAULT_ID, __owRawNoteFromUrl);
+    if (__owCanonicalUrl && (location.pathname + location.search) !== __owCanonicalUrl) {
+      history.replaceState(null, '', __owCanonicalUrl);
+    }
+  }
   var VAULT_TYPE = __owV ? (__owV.type || 'local') : 'server';   // 'folder' | 'local' | 'github' | 'server'
   var VAULT_STORAGE = (__owV && __owV.storage) || (VAULT_TYPE === 'folder' ? 'folder' : 'opfs');
   window.__owVaultType    = VAULT_TYPE;
@@ -1685,7 +1733,12 @@ const MOBILE_SCRIPTS = [
       else sessionStorage.removeItem('ow-folder-ro:' + vaultId);
     } catch (_) {}
     return window.__owFolderHandles.saveHandle(vaultId, dir).then(function () {
-      location.replace(vaultUrl(vaultId, encodedNote || ''));
+      var target = vaultUrl(vaultId, encodedNote || '');
+      if (target === (location.pathname + location.search)) {
+        location.reload();
+      } else {
+        location.replace(target);
+      }
     });
   }
 
@@ -1782,7 +1835,9 @@ const MOBILE_SCRIPTS = [
       }
       var noteParam = '';
       try { noteParam = new URLSearchParams(String(rawSearch || '')).get('note') || ''; } catch (_) {}
-      var targetUrl = window.__owDeviceFolderLink.buildDeviceFolderUrl(inputEl.value, noteParam);
+      var targetUrl = (typeof window.__owDeviceFolderLink.buildVaultFolderUrl === 'function')
+        ? window.__owDeviceFolderLink.buildVaultFolderUrl(inputEl.value, noteParam)
+        : window.__owDeviceFolderLink.buildDeviceFolderUrl(inputEl.value, noteParam);
       if (!targetUrl) {
         showError(
           'Enter a valid folder path (e.g. \\\\fileserver\\share\\vault, C:\\Users\\alice\\vault, or /Users/alice/vault).'
@@ -1923,7 +1978,7 @@ const MOBILE_SCRIPTS = [
             var pickedName = String((dir && dir.name) || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
             var vaultName = pickedName || link.name || 'Vault';
             return owDeviceOpenPickedDir(
-              dir, vaultName, link.normalizedPath, link.encodedNote, existing, pickerMode === 'read'
+              dir, vaultName, link.displayPath || link.normalizedPath, link.encodedNote, existing, pickerMode === 'read'
             );
           })
           .catch(function (e) {
@@ -2970,11 +3025,13 @@ const MOBILE_SCRIPTS = [
       if (!app.commands || typeof app.commands.addCommand !== 'function') return;
       app.commands.addCommand({
         id: 'obsidian-web:copy-device-folder-link',
-        name: 'Copy /on-this-device/ link',
+        name: 'Copy vault folder link',
         callback: function () {
           var activeFile = app.workspace && app.workspace.getActiveFile && app.workspace.getActiveFile();
           var activeNote = (activeFile && activeFile.path) ? activeFile.path.replace(/\.md$/, '') : '';
-          var relUrl = window.__owDeviceFolderLink.buildDeviceFolderUrl(__owV.devicePath, activeNote);
+          var relUrl = (typeof window.__owDeviceFolderLink.buildVaultFolderUrl === 'function')
+            ? window.__owDeviceFolderLink.buildVaultFolderUrl(__owV.devicePath, activeNote)
+            : window.__owDeviceFolderLink.buildDeviceFolderUrl(__owV.devicePath, activeNote);
           if (!relUrl) return;
           var fullUrl = location.origin + relUrl;
           owDeviceCopyText(fullUrl)
@@ -3235,7 +3292,16 @@ const MOBILE_SCRIPTS = [
       if (!window.__owOpfsStore) throw new Error('OPFS store not loaded');
       if (!window.__owFolderHandles) throw new Error('folder handle store not loaded');
       var h = await window.__owFolderHandles.loadHandle(VAULT_ID);
-      if (!h) throw new Error('folder handle missing — re-open the folder');
+      if (!h) {
+        if (__owVaultFolderLink) {
+          showDeviceFolderPrompt(
+            __owVaultFolderLink,
+            Object.assign({ id: VAULT_ID }, __owV || {})
+          );
+          return new Promise(function () {});
+        }
+        throw new Error('folder handle missing — re-open the folder');
+      }
       var perm = 'prompt';
       try { perm = await h.queryPermission({ mode: 'readwrite' }); } catch (_) {}
       var readOnly = false;
@@ -3418,15 +3484,37 @@ const MOBILE_SCRIPTS = [
       var seedStore = null;
       var isVaultEmptyForSeed = false;
       if (!window.__owFolderReadOnly && (VAULT_TYPE === 'local' || VAULT_TYPE === 'folder') && window.__owOpfsStore) {
-        seedStore = window.__owOpfsStore.makeStore(VAULT_ID, { getRoot: folderGetRoot() });
-        try {
-          var rootListing = await seedStore.readdir({ path: '' });
-          var userEntries = ((rootListing && rootListing.files) || []).filter(function (f) {
-            return f.name !== '.obsidian' && f.name !== '.trash';
-          });
-          isVaultEmptyForSeed = userEntries.length === 0;
-        } catch (e) {
-          console.warn('[ow] seed guard readdir failed — skipping seed (data-safety default)', e);
+        if (isFolderBacked() && window.__owFolderRoot && typeof window.__owFolderRoot.entries === 'function') {
+          // Fast-path empty check for folder vaults: inspect root entry names
+          // only (zero handle.getFile() IPC calls) and stop at the first real
+          // user entry.
+          try {
+            var foundUserEntry = false;
+            for await (var entryPair of window.__owFolderRoot.entries()) {
+              var entryName = entryPair && entryPair[0];
+              if (entryName && entryName !== '.obsidian' && entryName !== '.trash') {
+                foundUserEntry = true;
+                break;
+              }
+            }
+            isVaultEmptyForSeed = !foundUserEntry;
+            if (isVaultEmptyForSeed) {
+              seedStore = window.__owOpfsStore.makeStore(VAULT_ID, { getRoot: folderGetRoot() });
+            }
+          } catch (e) {
+            console.warn('[ow] seed guard root scan failed — skipping seed (data-safety default)', e);
+          }
+        } else {
+          seedStore = window.__owOpfsStore.makeStore(VAULT_ID, { getRoot: folderGetRoot() });
+          try {
+            var rootListing = await seedStore.readdir({ path: '' });
+            var userEntries = ((rootListing && rootListing.files) || []).filter(function (f) {
+              return f.name !== '.obsidian' && f.name !== '.trash';
+            });
+            isVaultEmptyForSeed = userEntries.length === 0;
+          } catch (e) {
+            console.warn('[ow] seed guard readdir failed — skipping seed (data-safety default)', e);
+          }
         }
       }
 
@@ -3510,6 +3598,19 @@ const MOBILE_SCRIPTS = [
             console.warn('[ow] re-seed example vault (content changed): seed did not complete — will retry next boot');
           }
         } catch (e) { console.warn('[ow] re-seed example vault (content changed) failed', e); }
+      }
+
+      // Kick off the concurrent directory/file scan for local & folder vaults
+      // NOW so it overlaps with bundled-plugins manifest fetch AND the 14-script
+      // Obsidian mobile download/parse/eval. Obsidian's watchAndStatAll() call
+      // will consume this in-flight promise directly.
+      if (VAULT_TYPE !== 'server' && typeof window.__owPrewarmLocalFs === 'function') {
+        try {
+          var prewarmP = window.__owPrewarmLocalFs();
+          if (prewarmP && typeof prewarmP.catch === 'function') {
+            prewarmP.catch(function () {});
+          }
+        } catch (_) {}
       }
 
       // Load bundled community plugins manifest + fetch fallback BEFORE Obsidian
@@ -3685,13 +3786,14 @@ const MOBILE_SCRIPTS = [
         if (!VAULT_ID) return;
         owWaitForWorkspace(app, function (app) {
           function syncUrlFromActiveFile() {
-            var url = '/vault/' + encodeURIComponent(VAULT_ID);
             var file = app.workspace.getActiveFile && app.workspace.getActiveFile();
+            var rawNote = '';
             if (file && file.path) {
               var p = file.path.replace(/\.md$/, '');
-              url += '/' + p.split('/').map(encodeURIComponent).join('/');
+              rawNote = p.split('/').map(encodeURIComponent).join('/');
             }
-            if (location.pathname !== url) history.replaceState(null, '', url);
+            var url = vaultUrl(VAULT_ID, rawNote);
+            if ((location.pathname + location.search) !== url) history.replaceState(null, '', url);
           }
           app.workspace.on('file-open', syncUrlFromActiveFile);
           app.workspace.on('active-leaf-change', syncUrlFromActiveFile);

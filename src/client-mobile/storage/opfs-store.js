@@ -55,15 +55,49 @@
     return btoa(s);
   }
 
-  // A vault-root `.git` is repository plumbing, not vault content: it belongs
-  // to git (storage/git-writer.js writes one for GitHub vaults, and any folder
-  // the user picks may already be a checkout), and Obsidian has no use for it.
-  // Excluded from the two RECURSIVE walks only — a real repository holds one
-  // loose object per file version, so walking it would double (or worse) the
-  // cost of every vault-open snapshot and every rescan, to build a listing
-  // whose every entry is then ignored. Root-level only: a `.git` deeper in the
-  // tree is a submodule's, and not ours to decide about.
+  // Hidden dot-directories (e.g. `.git`, `.file-snapshot`, `.opencode`,
+  // `.workbook-flowcharts`, `.trash`, `.venv`) are ignored by Obsidian's own
+  // `quickList()` (`ye(r)` filters out every path with a `.`-prefixed segment).
+  // Skipping them during recursive walks (`watchAndStatAll` / `snapshotTree`)
+  // avoids thousands of wasted File System Access IPC + OS stat() calls on
+  // large vaults. Root `.obsidian` is kept so config listeners on `raw` still
+  // see it; every other dot-directory at any depth is skipped.
   const VAULT_WALK_SKIP_AT_ROOT = { '.git': true };
+
+  function shouldSkipWalkDir(name, prefix) {
+    if (!name) return false;
+    if (!prefix && name === '.obsidian') return false;
+    if (name.charCodeAt(0) === 46 /* '.' */) return true;
+    return !prefix && !!VAULT_WALK_SKIP_AT_ROOT[name];
+  }
+
+  function isSkippedChangePath(relPath) {
+    const segs = String(relPath || '').split('/');
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (!seg) continue;
+      if (i === 0 && seg === '.obsidian') return false;
+      if (seg.charCodeAt(0) === 46 /* '.' */) return true;
+    }
+    return false;
+  }
+
+  // Run an async worker function over items with bounded concurrency.
+  async function runWithConcurrency(items, limit, worker) {
+    if (!items.length) return;
+    let nextIdx = 0;
+    const workers = [];
+    const count = Math.min(limit, items.length);
+    for (let i = 0; i < count; i++) {
+      workers.push((async () => {
+        while (nextIdx < items.length) {
+          const idx = nextIdx++;
+          await worker(items[idx], idx);
+        }
+      })());
+    }
+    await Promise.all(workers);
+  }
 
   function capError(code, message) {
     const e = new Error(message || code);
@@ -103,10 +137,22 @@
     let cachedRootHandle = null;
     let rootCreatePromise = null;
     const dirCache = new Map();
+    const fileCache = new Map();
     const inFlightDirCreate = new Map();
+    let prewarmWalkPromise = null;
+    let prewarmWalkTime = 0;
 
     function normalizeDirKey(relPath) {
       return String(relPath || '').split('/').filter(Boolean).join('/');
+    }
+
+    function invalidateFileCache(relPath) {
+      const norm = normalizeDirKey(relPath);
+      if (!norm) {
+        fileCache.clear();
+        return;
+      }
+      fileCache.delete(norm);
     }
 
     function invalidateDirCache(relPath) {
@@ -115,14 +161,19 @@
         cachedRootHandle = null;
         rootCreatePromise = null;
         dirCache.clear();
+        fileCache.clear();
         inFlightDirCreate.clear();
         return;
       }
       dirCache.delete(norm);
+      fileCache.delete(norm);
       inFlightDirCreate.delete(norm);
       const prefix = norm + '/';
       for (const k of dirCache.keys()) {
         if (k.startsWith(prefix)) dirCache.delete(k);
+      }
+      for (const k of fileCache.keys()) {
+        if (k.startsWith(prefix)) fileCache.delete(k);
       }
       for (const k of inFlightDirCreate.keys()) {
         if (k.startsWith(prefix)) inFlightDirCreate.delete(k);
@@ -203,15 +254,31 @@
       return resolveDirParts(parts, { create });
     }
 
+    async function getCachedFileHandle(relPath) {
+      const norm = normalizeDirKey(relPath);
+      if (norm && fileCache.has(norm)) {
+        return fileCache.get(norm);
+      }
+      const { parent, name } = await resolveParent(relPath, { create: false });
+      const fh = await parent.getFileHandle(name, { create: false });
+      if (norm) fileCache.set(norm, fh);
+      return fh;
+    }
+
     async function openFileForWrite(relPath) {
+      const norm = normalizeDirKey(relPath);
       const { parent, name, parentDirKey } = await resolveParent(relPath, { create: true });
       try {
-        return await parent.getFileHandle(name, { create: true });
+        const fh = await parent.getFileHandle(name, { create: true });
+        if (norm) fileCache.set(norm, fh);
+        return fh;
       } catch (e) {
         if (e && (e.name === 'NotFoundError' || e.name === 'InvalidStateError')) {
           invalidateDirCache(parentDirKey);
           const fresh = await resolveParent(relPath, { create: true });
-          return fresh.parent.getFileHandle(fresh.name, { create: true });
+          const fh = await fresh.parent.getFileHandle(fresh.name, { create: true });
+          if (norm) fileCache.set(norm, fh);
+          return fh;
         }
         throw e;
       }
@@ -291,6 +358,7 @@
         const { parent, name } = await resolveParent(relPath, { create: false });
         await parent.removeEntry(name, { recursive: kind === 'directory' });
         if (kind === 'directory') invalidateDirCache(relPath);
+        else invalidateFileCache(relPath);
       } catch (e) {
         rethrowAsEnoent(e, 'remove failed: ' + relPath);
       }
@@ -337,45 +405,130 @@
       // vault listing never contained `.git`, so announcing a change inside it
       // would point Obsidian at a path it does not know exists — and a single
       // `git checkout` would fire thousands of them.
-      if (VAULT_WALK_SKIP_AT_ROOT[String(relPath).split('/')[0]]) return;
+      if (isSkippedChangePath(relPath)) return;
       changeCb({ path: vaultId + '/' + relPath });
     }
 
-    // Walk `dirHandle` (mirrors watchAndStatAll's walk, see below) into a
-    // flat Map<relPath, {dir, size, mtime}> — rescan()'s comparison baseline.
+    // Walk `dirHandle` concurrently into a flat Map<relPath, {dir, size, mtime}>
+    // — rescan()'s comparison baseline.
     async function snapshotTree(dirHandle) {
+      const { children } = await walkTreeConcurrent(dirHandle, { updateCaches: false });
       const map = new Map();
-      async function walk(handle, prefix) {
-        for await (const [name, child] of handle.entries()) {
-          if (!prefix && VAULT_WALK_SKIP_AT_ROOT[name]) continue;
-          const relPath = prefix ? prefix + '/' + name : name;
-          if (child.kind === 'directory') {
-            map.set(relPath, { dir: true, size: 0, mtime: 0 });
-            try {
-              await walk(child, relPath);
-            } catch (e) {
-              console.warn('[ow] skipping unreadable entry:', relPath, e);
-            }
-          } else {
-            try {
-              const f = await child.getFile();
-              map.set(relPath, { dir: false, size: f.size, mtime: f.lastModified });
-            } catch (e) {
-              console.warn('[ow] skipping unreadable entry:', relPath, e);
-            }
+      for (let i = 0; i < children.length; i++) {
+        const c = children[i];
+        map.set(c.name, {
+          dir: c.type === 'directory',
+          size: c.size || 0,
+          mtime: c.mtime || 0,
+        });
+      }
+      return map;
+    }
+
+    // Concurrent tree walk used by both watchAndStatAll() and snapshotTree().
+    // Walks up to 16 directories in parallel and pipelines up to 64 file
+    // handle.getFile() IPC calls concurrently — turning tens of thousands of
+    // sequential OS stat() calls into pipelined batches.
+    async function walkTreeConcurrent(rootHandle, { updateCaches = true } = {}) {
+      const DIR_CONCURRENCY = 16;
+      const STAT_CONCURRENCY = 64;
+      const children = [];
+      const dirQueue = [{ handle: rootHandle, prefix: '' }];
+      const pendingFiles = [];
+
+      let activeDirs = 0;
+      let dirIdx = 0;
+      let activeStats = 0;
+      let statIdx = 0;
+
+      await new Promise((resolve) => {
+        let finished = false;
+        function maybeFinish() {
+          if (!finished && dirIdx >= dirQueue.length && activeDirs === 0 &&
+              statIdx >= pendingFiles.length && activeStats === 0) {
+            finished = true;
+            resolve();
           }
         }
-      }
-      await walk(dirHandle, '');
-      return map;
+
+        function pumpStats() {
+          while (activeStats < STAT_CONCURRENCY && statIdx < pendingFiles.length) {
+            const item = pendingFiles[statIdx++];
+            activeStats++;
+            item.handle.getFile().then(
+              (f) => {
+                children.push({
+                  name: item.relPath,
+                  type: 'file',
+                  size: f.size,
+                  mtime: f.lastModified,
+                  ctime: f.lastModified,
+                  uri: '',
+                });
+              },
+              (e) => {
+                console.warn('[ow] skipping unreadable entry:', item.relPath, e);
+              },
+            ).finally(() => {
+              activeStats--;
+              pumpStats();
+              maybeFinish();
+            });
+          }
+        }
+
+        function pumpDirs() {
+          while (activeDirs < DIR_CONCURRENCY && dirIdx < dirQueue.length) {
+            const { handle, prefix } = dirQueue[dirIdx++];
+            activeDirs++;
+            (async () => {
+              try {
+                for await (const [name, child] of handle.entries()) {
+                  if (child.kind === 'directory') {
+                    if (shouldSkipWalkDir(name, prefix)) continue;
+                    const relPath = prefix ? prefix + '/' + name : name;
+                    if (updateCaches) dirCache.set(relPath, child);
+                    children.push({
+                      name: relPath,
+                      type: 'directory',
+                      size: 0,
+                      mtime: 0,
+                      ctime: 0,
+                      uri: '',
+                    });
+                    dirQueue.push({ handle: child, prefix: relPath });
+                    pumpDirs();
+                  } else {
+                    const relPath = prefix ? prefix + '/' + name : name;
+                    if (updateCaches) fileCache.set(relPath, child);
+                    pendingFiles.push({ handle: child, relPath });
+                    pumpStats();
+                  }
+                }
+              } catch (e) {
+                console.warn('[ow] skipping unreadable entry:', prefix || '/', e);
+              }
+            })().finally(() => {
+              activeDirs--;
+              pumpDirs();
+              pumpStats();
+              maybeFinish();
+            });
+          }
+        }
+
+        pumpDirs();
+        maybeFinish();
+      });
+
+      return { children };
     }
 
     // primary: FileSystemObserver (feature-detected) → watch the folder root
     // recursively, feed every record to emitChange. Runs once per
     // addListener('change', ...) call (idempotent via watchSetupPromise).
-    // Unsupported → prepares rescan()'s baseline instead; the actual
-    // fallback triggers (visibilitychange + button) live in boot.js, both
-    // call store.rescan().
+    // Unsupported → uses rescan()'s baseline (already seeded by watchAndStatAll
+    // when available, avoiding a redundant second full-tree walk).
     function ensureFolderWatch() {
       if (!isFolder || !changeCb) return Promise.resolve();
       if (watchSetupPromise) return watchSetupPromise;
@@ -402,6 +555,8 @@
             activeObserver = null;
           }
         }
+        // Reuse baseline captured during watchAndStatAll() if already present.
+        if (rescanBaseline) return;
         try {
           rescanBaseline = await snapshotTree(root); // rescan() diffs against this from now on
         } catch (e) {
@@ -417,14 +572,31 @@
       async readFile(opts) {
         const encoding = opts.encoding; // 'utf8' | undefined (binary = base64)
         try {
-          const { parent, name } = await resolveParent(opts.path, { create: false });
-          const fh = await parent.getFileHandle(name, { create: false });
-          const file = await fh.getFile();
-          if (encoding) {
-            return { data: await file.text() };
+          let fh;
+          try {
+            fh = await getCachedFileHandle(opts.path);
+            const file = await fh.getFile();
+            if (encoding) {
+              return { data: await file.text() };
+            }
+            const buf = await file.arrayBuffer();
+            return { data: arrayBufferToBase64(buf) };
+          } catch (firstErr) {
+            const norm = normalizeDirKey(opts.path);
+            if (norm && fileCache.has(norm)) {
+              fileCache.delete(norm);
+              const { parent, name } = await resolveParent(opts.path, { create: false });
+              fh = await parent.getFileHandle(name, { create: false });
+              fileCache.set(norm, fh);
+              const file = await fh.getFile();
+              if (encoding) {
+                return { data: await file.text() };
+              }
+              const buf = await file.arrayBuffer();
+              return { data: arrayBufferToBase64(buf) };
+            }
+            throw firstErr;
           }
-          const buf = await file.arrayBuffer();
-          return { data: arrayBufferToBase64(buf) };
         } catch (e) {
           rethrowAsEnoent(e, 'readFile: not found: ' + opts.path);
         }
@@ -512,6 +684,7 @@
         try {
           const { parent, name } = await resolveParent(opts.path, { create: false });
           await parent.removeEntry(name);
+          invalidateFileCache(opts.path);
         } catch (e) {
           rethrowAsEnoent(e, 'deleteFile: not found: ' + opts.path);
         }
@@ -553,19 +726,27 @@
       async readdir(opts) {
         try {
           const dir = await resolveDir(opts.path, { create: false });
+          const normDir = normalizeDirKey(opts.path);
           const files = [];
+          const fileEntries = [];
           for await (const [name, handle] of dir.entries()) {
+            const childPath = normDir ? normDir + '/' + name : name;
             if (handle.kind === 'directory') {
+              dirCache.set(childPath, handle);
               files.push({ name, type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' });
             } else {
-              try {
-                const f = await handle.getFile();
-                files.push({ name, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
-              } catch (e) {
-                console.warn('[ow] skipping unreadable entry:', name, e);
-              }
+              fileCache.set(childPath, handle);
+              fileEntries.push({ name, handle });
             }
           }
+          await runWithConcurrency(fileEntries, 32, async ({ name, handle }) => {
+            try {
+              const f = await handle.getFile();
+              files.push({ name, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
+            } catch (e) {
+              console.warn('[ow] skipping unreadable entry:', name, e);
+            }
+          });
           return { files };
         } catch (e) {
           rethrowAsEnoent(e, 'readdir: not found: ' + opts.path);
@@ -578,13 +759,26 @@
           return { type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' };
         }
         try {
+          if (fileCache.has(normalized)) {
+            try {
+              const f = await fileCache.get(normalized).getFile();
+              return { type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' };
+            } catch (_) {
+              fileCache.delete(normalized);
+            }
+          }
+          if (dirCache.has(normalized)) {
+            return { type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' };
+          }
           const { parent, name } = await resolveParent(normalized, { create: false });
           try {
             const fh = await parent.getFileHandle(name, { create: false });
+            fileCache.set(normalized, fh);
             const f = await fh.getFile();
             return { type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' };
           } catch (_) {
-            await parent.getDirectoryHandle(name, { create: false }); // throws if neither
+            const dh = await parent.getDirectoryHandle(name, { create: false }); // throws if neither
+            dirCache.set(normalized, dh);
             return { type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' };
           }
         } catch (e) {
@@ -649,8 +843,11 @@
         if (eventName === 'change') {
           changeCb = callback;
           if (isFolder) {
-            try { await ensureFolderWatch(); }
-            catch (e) { console.warn('[ow] folder watch setup failed', e); }
+            // Fire-and-forget so watcher setup / fallback baseline never
+            // blocks Obsidian's startup path.
+            ensureFolderWatch().catch((e) => {
+              console.warn('[ow] folder watch setup failed', e);
+            });
           }
         }
         return {
@@ -689,33 +886,47 @@
         return { changed };
       },
 
-      async watchAndStatAll() {
-        const children = [];
-        async function walk(dirHandle, prefix) {
-          for await (const [name, handle] of dirHandle.entries()) {
-            if (!prefix && VAULT_WALK_SKIP_AT_ROOT[name]) continue;
-            const relPath = prefix ? prefix + '/' + name : name;
-            if (handle.kind === 'directory') {
-              dirCache.set(relPath, handle);
-              children.push({ name: relPath, type: 'directory', size: 0, mtime: 0, ctime: 0, uri: '' });
-              try {
-                await walk(handle, relPath);
-              } catch (e) {
-                console.warn('[ow] skipping unreadable entry:', relPath, e);
-              }
-            } else {
-              try {
-                const f = await handle.getFile();
-                children.push({ name: relPath, type: 'file', size: f.size, mtime: f.lastModified, ctime: f.lastModified, uri: '' });
-              } catch (e) {
-                console.warn('[ow] skipping unreadable entry:', relPath, e);
-              }
-            }
-          }
-        }
+      async runWatchAndStatAll() {
         const dir = await getCachedVaultRoot({ create: true });
-        await walk(dir, '');
-        return { children };
+        const result = await walkTreeConcurrent(dir, { updateCaches: true });
+        if (isFolder && !rescanBaseline) {
+          const map = new Map();
+          for (let i = 0; i < result.children.length; i++) {
+            const c = result.children[i];
+            map.set(c.name, {
+              dir: c.type === 'directory',
+              size: c.size || 0,
+              mtime: c.mtime || 0,
+            });
+          }
+          rescanBaseline = map;
+        }
+        return result;
+      },
+
+      // Kick off watchAndStatAll() early (e.g. from boot.js in parallel with
+      // MOBILE_SCRIPTS loading). The first subsequent watchAndStatAll() call
+      // consumes this promise once, overlapping the folder scan with script
+      // download & parse.
+      prewarmWatchAndStatAll() {
+        if (!prewarmWalkPromise) {
+          prewarmWalkTime = Date.now();
+          prewarmWalkPromise = this.runWatchAndStatAll().catch((e) => {
+            prewarmWalkPromise = null;
+            throw e;
+          });
+        }
+        return prewarmWalkPromise;
+      },
+
+      async watchAndStatAll() {
+        if (prewarmWalkPromise && (Date.now() - prewarmWalkTime) < 60000) {
+          const p = prewarmWalkPromise;
+          prewarmWalkPromise = null;
+          return p;
+        }
+        prewarmWalkPromise = null;
+        return this.runWatchAndStatAll();
       },
 
       async setTimes() { return {}; },
@@ -730,11 +941,16 @@
       notifyChange(relPath) {
         if (!changeCb || !relPath) return;
         const norm = String(relPath).replace(/^\/+|\/+$/g, '');
-        if (!norm || VAULT_WALK_SKIP_AT_ROOT[norm.split('/')[0]]) return;
+        if (!norm || isSkippedChangePath(norm)) return;
         changeCb({ path: vaultId + '/' + norm });
       },
     };
   }
 
-  window.__owOpfsStore = { makeStore };
+  const api = { makeStore, shouldSkipWalkDir, isSkippedChangePath };
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (typeof window !== 'undefined') {
+    window.__owOpfsStore = api;
+  }
 })();

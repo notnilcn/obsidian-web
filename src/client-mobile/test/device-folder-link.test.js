@@ -271,3 +271,118 @@ test('buildDeviceFolderUrl round-trips through parseDeviceFolderLink for all pat
     assert.equal(parsed.note, c.note);
   }
 });
+
+// ── /vault/<folder-location>: parseVaultFolderLink & buildVaultFolderUrl ───
+
+test('buildVaultFolderUrl emits /vault/<drive>/<path>, /vault/unc/..., and POSIX paths without vault hash', () => {
+  assert.equal(
+    df.buildVaultFolderUrl('C:\\Users\\alice\\Downloads\\testvault'),
+    '/vault/C/Users/alice/Downloads/testvault'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('C:\\'),
+    '/vault/C'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('\\\\fileserver\\common\\docs'),
+    '/vault/unc/fileserver/common/docs'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('\\\\fileserver\\vaults\\Team Notes', 'Docs/Getting Started'),
+    '/vault/unc/fileserver/vaults/Team%20Notes?note=Docs/Getting%20Started'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('C:\\Users\\alice\\My Vault', 'Welcome'),
+    '/vault/C/Users/alice/My%20Vault?note=Welcome'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('/Users/alice/My Vault'),
+    '/vault/Users/alice/My%20Vault'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('/unc/foo/bar', 'Index'),
+    '/vault?path=%2Func%2Ffoo%2Fbar&note=Index'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('/c/foo/bar'),
+    '/vault?path=%2Fc%2Ffoo%2Fbar'
+  );
+  assert.equal(df.buildVaultFolderUrl(''), null);
+});
+
+test('parseVaultFolderLink parses Windows (with or without colon), UNC, and POSIX /vault/ URLs', () => {
+  const winNoColon = df.parseVaultFolderLink('/vault/C/Users/alice/Downloads/testvault', '');
+  assert.equal(winNoColon.kind, 'windows');
+  assert.equal(winNoColon.displayPath, 'C:\\Users\\alice\\Downloads\\testvault');
+  assert.equal(winNoColon.normalizedPath, 'c:\\users\\alice\\downloads\\testvault');
+  assert.equal(winNoColon.name, 'testvault');
+
+  const winLower = df.parseVaultFolderLink('/vault/c/Users/alice/Downloads/testvault/', '?note=Welcome');
+  assert.equal(winLower.kind, 'windows');
+  assert.equal(winLower.displayPath, 'C:\\Users\\alice\\Downloads\\testvault');
+  assert.equal(winLower.note, 'Welcome');
+
+  const winColon = df.parseVaultFolderLink('/vault/C:/Users/alice/Downloads/testvault', '');
+  assert.equal(winColon.kind, 'windows');
+  assert.equal(winColon.displayPath, 'C:\\Users\\alice\\Downloads\\testvault');
+
+  const winRoot = df.parseVaultFolderLink('/vault/D', '');
+  assert.equal(winRoot.kind, 'windows');
+  assert.equal(winRoot.displayPath, 'D:\\');
+
+  const unc = df.parseVaultFolderLink('/vault/unc/fileserver/common/docs', '?note=Team/Overview');
+  assert.equal(unc.kind, 'unc');
+  assert.equal(unc.isUnc, true);
+  assert.equal(unc.server, 'fileserver');
+  assert.equal(unc.share, 'common');
+  assert.equal(unc.displayPath, '\\\\fileserver\\common\\docs');
+  assert.equal(unc.note, 'Team/Overview');
+
+  const posix = df.parseVaultFolderLink('/vault/Users/alice/My%20Vault', '');
+  assert.equal(posix.kind, 'posix');
+  assert.equal(posix.displayPath, '/Users/alice/My Vault');
+
+  const queryPosix = df.parseVaultFolderLink('/vault', '?path=%2Func%2Ffoo%2Fbar&note=Index');
+  assert.equal(queryPosix.kind, 'posix');
+  assert.equal(queryPosix.displayPath, '/unc/foo/bar');
+  assert.equal(queryPosix.note, 'Index');
+});
+
+test('parseVaultFolderLink leaves vault hash IDs and known vault IDs on /vault/<id>[/<note>]', () => {
+  assert.equal(df.parseVaultFolderLink('/vault/82cb9d9523877b21', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/82cb9d9523877b21/Welcome', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/0000demo0000demo', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/0000demo0000demo/Welcome', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/abc123', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/unc/fileserver', ''), null);
+  assert.equal(df.parseVaultFolderLink('/vault/C/Users/alice/../secret', ''), null);
+
+  // Known vault ID takes precedence even if it collides with a single letter or multi-segment prefix
+  const opts = { isKnownVaultId: (id) => id === 'x' || id === 'myvault' };
+  assert.equal(df.parseVaultFolderLink('/vault/x/Features/Tags', '', opts), null);
+  assert.equal(df.parseVaultFolderLink('/vault/myvault/Notes/Welcome', '', opts), null);
+});
+
+test('buildVaultFolderUrl round-trips through parseVaultFolderLink for all path kinds', () => {
+  const cases = [
+    { path: 'C:\\Users\\alice\\Downloads\\testvault', note: 'Welcome' },
+    { path: '\\\\fileserver\\common\\docs', note: 'Docs/Team Guide' },
+    { path: '/Users/alice/My Vault', note: 'Q&A/C++ Notes' },
+    { path: '/unc/foo/bar', note: 'Sub/Note 1' },
+    { path: '/c/foo/bar', note: '' },
+  ];
+
+  for (const c of cases) {
+    const built = df.buildVaultFolderUrl(c.path, c.note);
+    assert.ok(built, `expected URL for ${c.path}`);
+    const qIdx = built.indexOf('?');
+    const pathname = qIdx === -1 ? built : built.slice(0, qIdx);
+    const search = qIdx === -1 ? '' : built.slice(qIdx);
+    const parsed = df.parseVaultFolderLink(pathname, search);
+    assert.ok(parsed, `round-trip failed for ${built}`);
+    assert.equal(parsed.normalizedPath, df.normalizeDevicePath(c.path));
+    assert.equal(parsed.note, c.note);
+  }
+});

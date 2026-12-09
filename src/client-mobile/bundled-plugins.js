@@ -173,10 +173,15 @@
 
     // Per-vault tracking reset on loadManifest()
     let vaultRealPluginDirs = null;
+    const vaultInstalledPlugins = new Map();
     let vaultOriginalCommunityIds = null;
     let vaultHadCommunityFile = false;
     let fetchFallbackInstalled = false;
     let origGlobalFetch = null;
+
+    function isVaultInstalled(id) {
+      return vaultInstalledPlugins.get(id) === true;
+    }
 
     function disabledKey(vid) {
       return 'ow-bundled-disabled:' + (vid != null ? vid : activeVaultId);
@@ -267,6 +272,7 @@
       const p = params || {};
       activeVaultId = p.vaultId != null ? String(p.vaultId) : '';
       vaultRealPluginDirs = null;
+      vaultInstalledPlugins.clear();
       vaultOriginalCommunityIds = null;
       vaultHadCommunityFile = false;
       bundleMtime = Date.now();
@@ -398,6 +404,12 @@
       const subPath = normalizeRel(parsed.subPath);
       const skipVaultProbe = vaultRealPluginDirs !== null && !vaultRealPluginDirs.has(parsed.id);
 
+      // If this plugin is already installed in the vault itself, defer purely
+      // to the vault backend so bundled files never clash or mix with it.
+      if (isVaultInstalled(parsed.id)) {
+        return callBackend();
+      }
+
       if (!subPath || plugin.dirChildren.has(subPath)) {
         const dirStat = { type: 'directory', size: 0, mtime: bundleMtime, ctime: bundleMtime, uri: '' };
         if (skipVaultProbe) return dirStat;
@@ -417,7 +429,11 @@
       const fileStat = { type: 'file', size: fileEntry.size, mtime: bundleMtime, ctime: bundleMtime, uri: '' };
       if (skipVaultProbe) return fileStat;
       try {
-        return await callBackend();
+        const res = await callBackend();
+        if (subPath === 'manifest.json' || subPath === 'main.js') {
+          vaultInstalledPlugins.set(parsed.id, true);
+        }
+        return res;
       } catch (err) {
         if (!isEnoentError(err)) throw err;
         return fileStat;
@@ -488,6 +504,18 @@
         } catch (err) {
           if (!isEnoentError(err)) throw err;
         }
+        if (subDir === '') {
+          const hasInstalledCode = files.some(
+            (f) => f && f.type !== 'directory' && (f.name === 'manifest.json' || f.name === 'main.js'),
+          );
+          vaultInstalledPlugins.set(parsed.id, hasInstalledCode);
+        }
+      }
+
+      // Vault already has its own installation of this plugin: return ONLY the
+      // vault's files so bundled files never mix with or clash with it.
+      if (isVaultInstalled(parsed.id)) {
+        return { files };
       }
 
       for (const child of bundledChildren) {
@@ -545,9 +573,24 @@
         return callBackend();
       }
 
+      // Vault already has its own installation of this plugin: read purely from
+      // the vault backend (never fall back to bundled files), while still
+      // normalizing isDesktopOnly on manifest.json so web/mobile can load it.
+      if (isVaultInstalled(parsed.id)) {
+        const vaultRes = await callBackend();
+        if (subPath === 'manifest.json') {
+          const text = decodeBackendResultAsUtf8(vaultRes, encoding);
+          return encodeUtf8ForReadResult(normalizeBundledManifestText(text), encoding);
+        }
+        return vaultRes;
+      }
+
       if (vaultRealPluginDirs === null || vaultRealPluginDirs.has(parsed.id)) {
         try {
           const vaultRes = await callBackend();
+          if (subPath === 'manifest.json' || subPath === 'main.js') {
+            vaultInstalledPlugins.set(parsed.id, true);
+          }
           if (subPath === 'manifest.json') {
             const text = decodeBackendResultAsUtf8(vaultRes, encoding);
             return encodeUtf8ForReadResult(normalizeBundledManifestText(text), encoding);
@@ -615,7 +658,9 @@
       writeStorageSet(enabledKey(), enabledSet);
 
       const origSet = new Set(vaultOriginalCommunityIds || []);
-      const cleaned = writtenStrings.filter((id) => !pluginsById.has(id) || origSet.has(id));
+      const cleaned = writtenStrings.filter(
+        (id) => !pluginsById.has(id) || origSet.has(id),
+      );
 
       if (vaultOriginalCommunityIds !== null) {
         if (!vaultHadCommunityFile && cleaned.length === 0) {
@@ -674,6 +719,9 @@
             const subPath = parsed ? normalizeRel(parsed.subPath) : '';
             const plugin = parsed ? pluginsById.get(parsed.id) : null;
             if (plugin && subPath && plugin.filesByPath.has(subPath)) {
+              if (isVaultInstalled(parsed.id)) {
+                return origGlobalFetch(input, init);
+              }
               const directUrl = buildDirectUrl(parsed.id, subPath);
               if (vaultRealPluginDirs !== null && !vaultRealPluginDirs.has(parsed.id)) {
                 return origGlobalFetch(directUrl);
@@ -712,6 +760,8 @@
 
       let bypassDepth = 0;
       let disableProtectedDepth = 0;
+      const inFlightLoads = new Map();
+      pm.__owInFlightLoads = inFlightLoads;
 
       if (typeof pm.isEnabled === 'function') {
         const origIsEnabled = pm.isEnabled;
@@ -724,24 +774,47 @@
       if (typeof pm.loadPlugin === 'function') {
         const origLoadPlugin = pm.loadPlugin;
         pm.loadPlugin = async function (id) {
-          if (isBundledId(id)) {
-            if (this.manifests && this.manifests[id] && this.manifests[id].isDesktopOnly === true) {
-              this.manifests[id].isDesktopOnly = false;
+          if (this.plugins && this.plugins[id]) {
+            return this.plugins[id];
+          }
+          if (inFlightLoads.has(id)) {
+            return inFlightLoads.get(id);
+          }
+          const runLoad = (async () => {
+            if (isBundledId(id)) {
+              if (this.manifests && this.manifests[id] && this.manifests[id].isDesktopOnly === true) {
+                this.manifests[id].isDesktopOnly = false;
+              }
+              bypassDepth++;
+              try {
+                return await origLoadPlugin.apply(this, arguments);
+              } finally {
+                bypassDepth--;
+              }
             }
-            bypassDepth++;
-            try {
-              return await origLoadPlugin.apply(this, arguments);
-            } finally {
-              bypassDepth--;
+            return origLoadPlugin.apply(this, arguments);
+          })();
+          inFlightLoads.set(id, runLoad);
+          try {
+            return await runLoad;
+          } finally {
+            if (inFlightLoads.get(id) === runLoad) {
+              inFlightLoads.delete(id);
             }
           }
-          return origLoadPlugin.apply(this, arguments);
         };
       }
 
       if (typeof pm.enablePlugin === 'function') {
         const origEnablePlugin = pm.enablePlugin;
         pm.enablePlugin = async function (id) {
+          if (this.plugins && this.plugins[id]) {
+            return true;
+          }
+          if (inFlightLoads.has(id)) {
+            await inFlightLoads.get(id);
+            return !!(this.plugins && this.plugins[id]);
+          }
           if (isBundledId(id)) {
             if (this.manifests && this.manifests[id] && this.manifests[id].isDesktopOnly === true) {
               this.manifests[id].isDesktopOnly = false;
@@ -796,6 +869,8 @@
       let manifestsLoaded = false;
       for (const id of autoIds) {
         if (pm.plugins && pm.plugins[id]) continue;
+        if (pm.loadingPluginId === id) continue;
+        if (pm.__owInFlightLoads && pm.__owInFlightLoads.has(id)) continue;
         if ((!pm.manifests || !pm.manifests[id]) && !manifestsLoaded && typeof pm.loadManifests === 'function') {
           manifestsLoaded = true;
           try {

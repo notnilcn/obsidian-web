@@ -503,7 +503,11 @@
         // returns `true` to its caller, would abandon whatever the caller
         // still does with that return value this same turn.
         window.__owVaultNavPending = true;   // see the 'starter' channel below
-        setTimeout(() => { location.href = '/vault/' + encodeURIComponent(id); }, 0);
+        setTimeout(() => {
+          location.href = (typeof window.__owVaultUrl === 'function')
+            ? window.__owVaultUrl(id)
+            : ('/vault/' + encodeURIComponent(id));
+        }, 0);
         return true;   // ⚠️ MUST be exactly `true` — `!0!==sendSync(...)` shows an error Notice otherwise.
       }
       if (channel === 'starter') {

@@ -711,6 +711,15 @@
     }
     return HttpFilesystem;
   }
+  window.__owPrewarmLocalFs = function () {
+    try {
+      const b = fsBackend();
+      if (b && typeof b.prewarmWatchAndStatAll === 'function') {
+        return b.prewarmWatchAndStatAll();
+      }
+    } catch (_) {}
+    return null;
+  };
   const Filesystem = new Proxy({}, {
     get: function (_t, prop) {
       const b = fsBackend();

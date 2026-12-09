@@ -126,7 +126,7 @@ function createApp(appConfig = {}) {
   // Same shell: boot.js parses the path and opens or prompts for the folder.
   app.get([
     '/starter', '/starter.html',
-    '/vault/:id', '/vault/:id/*',
+    '/vault', '/vault/:id', '/vault/:id/*',
     '/github/:owner/:repo', '/github/:owner/:repo/*',
     '/on-this-device', '/on-this-device/*',
     '/onedrive', '/onedrive/*',

@@ -37,6 +37,7 @@ export default {
     // to a vault id that only ever existed in the sender's browser.
     if (request.method === 'GET' &&
         (url.pathname === '/starter' ||
+         url.pathname === '/vault' ||
          url.pathname.startsWith('/vault/') ||
          url.pathname.startsWith('/github/') ||
          url.pathname === '/on-this-device' ||

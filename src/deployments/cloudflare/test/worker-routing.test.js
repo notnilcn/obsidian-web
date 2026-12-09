@@ -19,8 +19,12 @@ describe('Cloudflare Worker SPA fallback routing', () => {
   test('rewrites GET SPA routes including /on-this-device/* to root shell / with HTTP 200', async () => {
     const routes = [
       '/starter',
+      '/vault',
+      '/vault?path=%2Func%2Ffoo%2Fbar',
       '/vault/abc123',
       '/vault/abc123/Docs/Welcome',
+      '/vault/C/Users/alice/Downloads/testvault',
+      '/vault/unc/fileserver/common/docs',
       '/github/owner/repo',
       '/github/refresh/owner/repo',
       '/github/refresh-all/owner/repo/Docs/Note',
