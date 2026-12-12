@@ -889,13 +889,166 @@ var require_fold_state = __commonJS({
   }
 });
 
+// src/sync-links.js
+var require_sync_links = __commonJS({
+  "src/sync-links.js"(exports2, module2) {
+    var LINK_PATTERN = /(!?)\[\[([^\[\]\n]*\{[^{}\[\]\n]*\}\s*)\]\]/g;
+    var ANY_LINK_PATTERN = /(!?)\[\[([^\[\]\n]+)\]\]/g;
+    function parseOptionBody(body) {
+      const options = {};
+      for (const pair of body.split(",")) {
+        const separator = pair.indexOf(":");
+        if (separator === -1) continue;
+        const key = pair.slice(0, separator).trim();
+        const value = pair.slice(separator + 1).trim();
+        if (!key) continue;
+        if (value === "true") options[key] = true;
+        else if (value === "false") options[key] = false;
+        else options[key] = value;
+      }
+      return options;
+    }
+    function optionsOfInner(inner) {
+      const match = String(inner).trim().match(/\{([^}]+)\}$/);
+      return match ? parseOptionBody(match[1]) : {};
+    }
+    function isSyncLinkInner(inner) {
+      return optionsOfInner(inner)["sync-embed"] === true;
+    }
+    function normalizeLinkInner(inner) {
+      return String(inner).trim().replace(/\\\|/g, "|");
+    }
+    function stripOptionsFromInner(inner) {
+      return String(inner).trim().replace(/\{[^{}\[\]\n]*\}\s*$/, "").trim();
+    }
+    function extractLinkTarget(inner) {
+      const stripped = normalizeLinkInner(stripOptionsFromInner(inner));
+      const pipeIndex = stripped.indexOf("|");
+      const rawTarget = (pipeIndex === -1 ? stripped : stripped.slice(0, pipeIndex)).trim();
+      const alias = pipeIndex === -1 ? null : stripped.slice(pipeIndex + 1).trim() || null;
+      const hasDynamicPattern = /\{\{(date|time|title)/.test(rawTarget);
+      const hashIndex = rawTarget.indexOf("#");
+      const notePath = (hashIndex === -1 ? rawTarget : rawTarget.slice(0, hashIndex)).trim();
+      const section = hashIndex === -1 ? null : rawTarget.slice(hashIndex + 1).trim() || null;
+      return { notePath, section, alias, hasDynamicPattern };
+    }
+    function isEmbeddableMarkdownTarget(inner, app, sourcePath = "") {
+      var _a, _b;
+      const { notePath, hasDynamicPattern } = extractLinkTarget(inner);
+      if (hasDynamicPattern) return true;
+      if (!notePath) return Boolean(sourcePath && sourcePath.endsWith(".md"));
+      if (!(app == null ? void 0 : app.metadataCache)) return false;
+      const file = app.metadataCache.getFirstLinkpathDest(notePath, sourcePath || "");
+      if (!file || file.extension !== "md") return false;
+      if (file.name.toLowerCase().endsWith(".excalidraw.md")) return false;
+      if ((_b = (_a = app.metadataCache.getFileCache(file)) == null ? void 0 : _a.frontmatter) == null ? void 0 : _b["excalidraw-plugin"]) return false;
+      return true;
+    }
+    function findSyncLinks(text, { defaultSyncEmbed = false, app = null, sourcePath = "" } = {}) {
+      const out = [];
+      if (!text || !text.includes("[[")) return out;
+      if (!defaultSyncEmbed) {
+        if (!text.includes("sync-embed")) return out;
+        LINK_PATTERN.lastIndex = 0;
+        let match2;
+        while ((match2 = LINK_PATTERN.exec(text)) !== null) {
+          if (!isSyncLinkInner(match2[2])) continue;
+          out.push({
+            from: match2.index,
+            to: match2.index + match2[0].length,
+            raw: match2[0],
+            inner: match2[2].trim(),
+            isEmbed: match2[1] === "!"
+          });
+        }
+        return out;
+      }
+      ANY_LINK_PATTERN.lastIndex = 0;
+      let match;
+      while ((match = ANY_LINK_PATTERN.exec(text)) !== null) {
+        const isEmbed = match[1] === "!";
+        const inner = match[2].trim();
+        const explicit = optionsOfInner(inner)["sync-embed"];
+        if (explicit === false) continue;
+        if (explicit !== true) {
+          if (!isEmbed) continue;
+          if (app && !isEmbeddableMarkdownTarget(inner, app, sourcePath)) continue;
+        }
+        out.push({
+          from: match.index,
+          to: match.index + match[0].length,
+          raw: match[0],
+          inner,
+          isEmbed
+        });
+      }
+      return out;
+    }
+    function findOptOutEmbeds(text) {
+      const out = [];
+      if (!text || !text.includes("sync-embed")) return out;
+      LINK_PATTERN.lastIndex = 0;
+      let match;
+      while ((match = LINK_PATTERN.exec(text)) !== null) {
+        if (match[1] !== "!") continue;
+        const inner = match[2].trim();
+        if (optionsOfInner(inner)["sync-embed"] !== false) continue;
+        out.push({
+          from: match.index,
+          to: match.index + match[0].length,
+          raw: match[0],
+          inner,
+          cleanInner: normalizeLinkInner(stripOptionsFromInner(inner))
+        });
+      }
+      return out;
+    }
+    function toEmbedLine(inner) {
+      return `![[${normalizeLinkInner(inner)}]]`;
+    }
+    function occurrencesBefore(text, raw, before) {
+      let count = 0;
+      let index = text.indexOf(raw);
+      while (index !== -1 && index < before) {
+        count++;
+        index = text.indexOf(raw, index + raw.length);
+      }
+      return count;
+    }
+    function toCssLength(value) {
+      if (value === void 0 || value === null || value === true || value === false) return null;
+      const text = String(value).trim();
+      if (!text) return null;
+      return /^\d+(\.\d+)?$/.test(text) ? `${text}px` : text;
+    }
+    module2.exports = {
+      LINK_PATTERN,
+      ANY_LINK_PATTERN,
+      findSyncLinks,
+      findOptOutEmbeds,
+      isSyncLinkInner,
+      optionsOfInner,
+      parseOptionBody,
+      stripOptionsFromInner,
+      normalizeLinkInner,
+      extractLinkTarget,
+      isEmbeddableMarkdownTarget,
+      toEmbedLine,
+      occurrencesBefore,
+      toCssLength
+    };
+  }
+});
+
 // src/embed-manager.js
 var require_embed_manager = __commonJS({
   "src/embed-manager.js"(exports2, module2) {
-    var { Component, WorkspaceLeaf, MarkdownView: MarkdownView2, setIcon } = require("obsidian");
+    var { Component, WorkspaceLeaf, MarkdownView: MarkdownView2, setIcon, editorInfoField } = require("obsidian");
+    var { EditorView } = require("@codemirror/view");
     var ViewportController = require_viewport_controller();
     var DynamicPaths = require_dynamic_paths();
     var FoldState = require_fold_state();
+    var { findSyncLinks, normalizeLinkInner, toEmbedLine, toCssLength } = require_sync_links();
     var MAX_EMBED_DEPTH = 4;
     var EmbedManager2 = class {
       constructor(plugin) {
@@ -926,23 +1079,338 @@ var require_embed_manager = __commonJS({
         }
         return null;
       }
+      createSyncContainer(el) {
+        const syncContainer = el.createDiv("sync-container");
+        syncContainer.style.setProperty("--sync-embed-height", toCssLength(this.plugin.settings.embedHeight) || "auto");
+        syncContainer.style.setProperty("--sync-max-height", toCssLength(this.plugin.settings.maxEmbedHeight) || "none");
+        syncContainer.style.setProperty("--sync-gap", toCssLength(this.plugin.settings.gapBetweenEmbeds) || "16px");
+        return syncContainer;
+      }
+      /**
+       * Merge per-embed options from `{key:value}` with plugin defaults.
+       * Explicit per-embed options always win; `parseEmbedOptions` stays raw so callers
+       * like ReadingModeController can distinguish an explicit `{readingMode:false}`
+       * from an omitted option.
+       */
+      resolveEmbedOptions(rawOptions = {}) {
+        const s = this.plugin.settings || {};
+        const resolved = { ...rawOptions };
+        if (resolved.height === void 0 && s.embedHeight !== void 0) {
+          resolved.height = s.embedHeight;
+        }
+        if (resolved.maxHeight === void 0 && s.maxEmbedHeight !== void 0) {
+          resolved.maxHeight = s.maxEmbedHeight;
+        }
+        if (resolved.width === void 0 && s.defaultWidth !== void 0) {
+          resolved.width = s.defaultWidth;
+        }
+        if (resolved.callout === void 0) {
+          resolved.callout = s.renderAsCallout === true;
+        }
+        if (resolved.collapse === void 0) {
+          resolved.collapse = s.defaultCollapse === true;
+        }
+        if (resolved.box === void 0) {
+          resolved.box = s.defaultBox !== false;
+        }
+        if (resolved.seamless === void 0) {
+          resolved.seamless = s.defaultSeamless === true;
+        }
+        if (resolved["block-ids"] === void 0) {
+          resolved["block-ids"] = s.defaultBlockIds !== false;
+        }
+        if (rawOptions.marker === void 0 && s.defaultMarker !== "" && s.defaultMarker !== void 0 && s.defaultMarker !== true) {
+          resolved.marker = s.defaultMarker;
+        }
+        if (rawOptions["marker-indent"] === void 0 && s.defaultMarkerIndent !== 0 && s.defaultMarkerIndent !== void 0 && s.defaultMarkerIndent !== "" && parseInt(s.defaultMarkerIndent, 10) !== 0) {
+          resolved["marker-indent"] = s.defaultMarkerIndent;
+        }
+        if (rawOptions.title === void 0) {
+          if (resolved.seamless === true) {
+            resolved.title = s.showInlineTitle === "always";
+          } else {
+            resolved.title = s.showInlineTitle !== false;
+          }
+        } else {
+          resolved.title = rawOptions.title === true;
+        }
+        return resolved;
+      }
+      applyEdgeLabelSizing(host, edgeLabel, options) {
+        const width = toCssLength(options.width) || "400px";
+        const height = toCssLength(options.height);
+        host.style.width = width;
+        edgeLabel.style.setProperty("--ac-markdown-label-max-width", width);
+        if (height && height !== "auto") {
+          host.style.height = height;
+          edgeLabel.style.setProperty("--ac-markdown-label-max-height", height);
+        } else {
+          host.style.height = "";
+          edgeLabel.style.setProperty("--ac-markdown-label-max-height", "none");
+        }
+      }
+      applyContainerStyleClasses(syncContainer, resolvedOptionsList) {
+        syncContainer.removeClass("sync-seamless", "sync-no-box");
+        if (!resolvedOptionsList || resolvedOptionsList.length === 0) return;
+        if (resolvedOptionsList.every((options) => options.seamless === true)) {
+          syncContainer.addClass("sync-seamless");
+        } else if (resolvedOptionsList.every((options) => options.box === false)) {
+          syncContainer.addClass("sync-no-box");
+        }
+      }
+      /**
+       * Render one inline sync link — `![[Note{sync-embed:true}]]` written anywhere in a
+       * note rather than inside a ```sync block — into `host`.
+       *
+       * `host` must end up in the document: the nesting chain and the canvas edge label
+       * context are both read off its ancestors, so rendering waits until it is attached.
+       *
+       * Inside a canvas edge label, {width:n,height:m} size the embed's box (bare numbers
+       * are pixels); the box scrolls when the content is larger.
+       */
+      async renderInlineEmbed(inner, host, ctx, { selfInfo = null, ordinal = 0 } = {}) {
+        for (let frames = 0; !host.isConnected; frames++) {
+          if (frames > 120) return;
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        const normalizedInner = normalizeLinkInner(inner);
+        host.dataset.syncInner = normalizedInner;
+        const rawLine = toEmbedLine(normalizedInner);
+        const parsed = this.parseEmbedOptions(rawLine);
+        const rawOptions = parsed.options;
+        const options = this.resolveEmbedOptions(rawOptions);
+        let effectiveCtx = ctx;
+        let effectiveSelfInfo = selfInfo;
+        let effectiveOrdinal = ordinal;
+        const edgeLabel = host.closest(".canvas-path-label");
+        if (edgeLabel) {
+          host.addClass("sync-edge-host");
+          edgeLabel.addClass("sync-edge-label");
+          this.applyEdgeLabelSizing(host, edgeLabel, options);
+          this.isolateFromCanvas(host);
+        }
+        const tableWidget = host.closest(".cm-table-widget");
+        const tableCell = host.closest("td, th");
+        if (tableCell) {
+          host.addClass("sync-table-host");
+          if (!edgeLabel && rawOptions.width !== void 0) {
+            const width = toCssLength(options.width);
+            if (width) host.style.width = width;
+          }
+        }
+        if (tableWidget) {
+          const tableCtx = await this.resolveTableWidgetContext(tableWidget, host, normalizedInner, effectiveCtx);
+          if (!host.isConnected) return;
+          if (tableCtx == null ? void 0 : tableCtx.selfInfo) effectiveSelfInfo = tableCtx.selfInfo;
+          if (typeof (tableCtx == null ? void 0 : tableCtx.ordinal) === "number") effectiveOrdinal = tableCtx.ordinal;
+          if (!(effectiveCtx == null ? void 0 : effectiveCtx.sourcePath) && (tableCtx == null ? void 0 : tableCtx.sourcePath)) {
+            const origCtx = effectiveCtx;
+            effectiveCtx = {
+              sourcePath: tableCtx.sourcePath,
+              addChild: (c) => {
+                var _a;
+                return (_a = origCtx == null ? void 0 : origCtx.addChild) == null ? void 0 : _a.call(origCtx, c);
+              },
+              getSectionInfo: (el) => {
+                var _a, _b;
+                return (_b = (_a = origCtx == null ? void 0 : origCtx.getSectionInfo) == null ? void 0 : _a.call(origCtx, el)) != null ? _b : null;
+              }
+            };
+          }
+          this.isolateFromTable(host);
+        }
+        const syncContainer = this.createSyncContainer(host);
+        syncContainer.addClass("sync-inline");
+        if (edgeLabel) {
+          syncContainer.style.setProperty("--sync-embed-height", "auto");
+        }
+        syncContainer._syncRawEmbedOptions = [rawOptions];
+        this.applyContainerStyleClasses(syncContainer, [options]);
+        await this.processEmbed(
+          { line: parsed.line, options, rawOptions },
+          syncContainer,
+          effectiveCtx,
+          false,
+          effectiveSelfInfo,
+          this.readEmbedChain(host),
+          {
+            rawLine,
+            ordinal: effectiveOrdinal,
+            isEdgeLabel: Boolean(edgeLabel),
+            isTableCell: Boolean(tableCell),
+            host,
+            edgeLabel,
+            syncContainer
+          }
+        );
+      }
+      isTableDelimiterLine(text) {
+        const stripped = String(text || "").replace(/^(?:\s*>\s*)+/, "").trim();
+        if (!stripped.includes("-")) return false;
+        return /^\|?(?:\s*:?-+:?\s*\|)+\s*(?::?-+:?\s*)?$/.test(stripped) || /^\|\s*:?-+:?\s*\|?$/.test(stripped);
+      }
+      tableLineRangeAt(doc, pos) {
+        const clampedPos = Math.max(0, Math.min(pos, doc.length));
+        let line = doc.lineAt(clampedPos).number - 1;
+        const lastLine = doc.lines - 1;
+        const lineText = (idx) => idx >= 0 && idx <= lastLine ? doc.line(idx + 1).text : "";
+        const isCandidateTableRow = (idx) => {
+          if (idx < 0 || idx > lastLine) return false;
+          const text = lineText(idx).replace(/^(?:\s*>\s*)+/, "").trim();
+          if (!text || !text.includes("|")) return false;
+          if (/^#{1,6}\s/.test(text)) return false;
+          if (/^(`{3,}|~{3,})/.test(text)) return false;
+          return true;
+        };
+        if (!isCandidateTableRow(line)) {
+          if (isCandidateTableRow(line + 1)) {
+            line = line + 1;
+          } else if (isCandidateTableRow(line - 1)) {
+            line = line - 1;
+          } else {
+            return null;
+          }
+        }
+        let lineStart = line;
+        if (!this.isTableDelimiterLine(lineText(lineStart + 1))) {
+          let probe = lineStart;
+          let foundHeader = false;
+          while (probe > 0 && isCandidateTableRow(probe - 1)) {
+            probe--;
+            if (this.isTableDelimiterLine(lineText(probe + 1))) {
+              lineStart = probe;
+              foundHeader = true;
+              break;
+            }
+          }
+          if (!foundHeader) {
+            lineStart = probe;
+          }
+        }
+        let lineEnd = line;
+        while (lineEnd < lastLine && isCandidateTableRow(lineEnd + 1)) {
+          lineEnd++;
+        }
+        return { lineStart, lineEnd };
+      }
+      async resolveTableWidgetContext(tableWidget, host, normalizedInner, ctx) {
+        var _a, _b, _c;
+        const outerEditorEl = tableWidget.closest(".cm-editor");
+        const outerView = outerEditorEl ? EditorView.findFromDOM(outerEditorEl) : null;
+        if (!outerView) return null;
+        let tableRange = null;
+        for (let attempt = 0; attempt < 10; attempt++) {
+          if (!tableWidget.isConnected) return null;
+          try {
+            const pos = outerView.posAtDOM(tableWidget, 0);
+            tableRange = this.tableLineRangeAt(outerView.state.doc, pos);
+            if (tableRange) break;
+          } catch (e) {
+          }
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        if (!tableRange) return null;
+        const outerText = outerView.state.doc.toString();
+        const sourcePath = (ctx == null ? void 0 : ctx.sourcePath) || ((_b = (_a = outerView.state.field(editorInfoField, false)) == null ? void 0 : _a.file) == null ? void 0 : _b.path) || "";
+        const selfInfo = {
+          text: outerText,
+          lineStart: tableRange.lineStart,
+          lineEnd: tableRange.lineEnd
+        };
+        let ordinal = 0;
+        const defaultSyncEmbed = this.plugin.settings.defaultSyncEmbed === true;
+        const tr = host.closest("tr");
+        const tableEl = tableWidget.querySelector("table");
+        const rows = tableEl ? Array.from(tableEl.querySelectorAll("tr")).filter((row) => row.closest("table") === tableEl) : [];
+        const rowIdx = tr ? rows.indexOf(tr) : -1;
+        if (rowIdx >= 0) {
+          const sourceRowLine = rowIdx === 0 ? tableRange.lineStart : Math.min(tableRange.lineStart + 1 + rowIdx, tableRange.lineEnd);
+          const lines = outerText.split("\n");
+          const beforeRow = lines.slice(0, sourceRowLine).join("\n");
+          ordinal = findSyncLinks(beforeRow, {
+            defaultSyncEmbed,
+            app: this.plugin.app,
+            sourcePath
+          }).filter((link) => normalizeLinkInner(link.inner) === normalizedInner).length;
+          for (const el of tr.querySelectorAll(".sync-inline-host")) {
+            if (el === host) break;
+            if (el.closest("tr") !== tr) continue;
+            const nestedEmbed = el.closest(".sync-embed");
+            if (nestedEmbed && tr.contains(nestedEmbed)) continue;
+            if (((_c = el.dataset) == null ? void 0 : _c.syncInner) === normalizedInner) ordinal++;
+          }
+        } else {
+          const lines = outerText.split("\n");
+          const beforeTable = lines.slice(0, tableRange.lineStart).join("\n");
+          ordinal = findSyncLinks(beforeTable, {
+            defaultSyncEmbed,
+            app: this.plugin.app,
+            sourcePath
+          }).filter((link) => normalizeLinkInner(link.inner) === normalizedInner).length;
+        }
+        return { selfInfo, ordinal, sourcePath };
+      }
+      /**
+       * A Live Preview table widget switches cells or collapses back to raw markdown on
+       * clicks and editing/navigation keys. Keep interactions inside a rendered `.sync-embed`
+       * from reaching `.cm-table-widget` while leaving error boxes, cell padding, and
+       * Ctrl/Cmd/Alt shortcuts unobstructed.
+       */
+      isolateFromTable(host) {
+        const insideEmbed = (event) => {
+          var _a, _b;
+          return Boolean((_b = (_a = event.target) == null ? void 0 : _a.closest) == null ? void 0 : _b.call(_a, ".sync-embed"));
+        };
+        for (const type of ["click", "dblclick", "pointerdown", "mousedown", "contextmenu"]) {
+          host.addEventListener(type, (event) => {
+            if (insideEmbed(event)) event.stopPropagation();
+          });
+        }
+        for (const type of ["keydown", "keyup", "keypress"]) {
+          host.addEventListener(type, (event) => {
+            if (insideEmbed(event) && !(event.ctrlKey || event.metaKey || event.altKey)) {
+              event.stopPropagation();
+            }
+          });
+        }
+        for (const type of ["beforeinput", "input", "paste", "cut"]) {
+          host.addEventListener(type, (event) => {
+            if (insideEmbed(event)) event.stopPropagation();
+          });
+        }
+      }
+      /**
+       * A canvas edge label selects its edge (or enters label editing) on click, and the
+       * canvas pans/zooms on pointer and wheel events. Keep all of that out of an embed
+       * living inside a label so its editor can be used normally. Ctrl/Cmd+wheel still
+       * reaches the canvas, so zooming over a label keeps working.
+       */
+      isolateFromCanvas(host) {
+        for (const type of ["click", "dblclick", "pointerdown", "mousedown", "contextmenu"]) {
+          host.addEventListener(type, (event) => event.stopPropagation());
+        }
+        host.addEventListener("wheel", (event) => {
+          if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
+        }, { passive: true });
+      }
       async processSyncBlock(source, el, ctx) {
         el.empty();
-        const syncContainer = el.createDiv("sync-container");
-        syncContainer.style.setProperty("--sync-embed-height", this.plugin.settings.embedHeight);
-        syncContainer.style.setProperty("--sync-max-height", this.plugin.settings.maxEmbedHeight);
-        syncContainer.style.setProperty("--sync-gap", this.plugin.settings.gapBetweenEmbeds);
+        const syncContainer = this.createSyncContainer(el);
         const embedLines = source.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("![[") && line.endsWith("]]"));
         if (embedLines.length === 0) {
           syncContainer.createDiv("sync-empty").setText("No embeds found in sync block");
           return;
         }
-        const parsedEmbeds = embedLines.map((line) => this.parseEmbedOptions(line));
-        if (parsedEmbeds.every(({ options }) => options.seamless === true)) {
-          syncContainer.addClass("sync-seamless");
-        } else if (parsedEmbeds.every(({ options }) => options.box === false)) {
-          syncContainer.addClass("sync-no-box");
-        }
+        const parsedEmbeds = embedLines.map((line) => {
+          const { line: cleanedLine, options: rawOptions } = this.parseEmbedOptions(line);
+          return {
+            line: cleanedLine,
+            rawOptions,
+            options: this.resolveEmbedOptions(rawOptions)
+          };
+        });
+        syncContainer._syncRawEmbedOptions = parsedEmbeds.map((p) => p.rawOptions);
+        this.applyContainerStyleClasses(syncContainer, parsedEmbeds.map((p) => p.options));
         const estimatedHeight = embedLines.length * 200;
         syncContainer.style.minHeight = `${estimatedHeight}px`;
         const selfInfo = ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
@@ -951,7 +1419,8 @@ var require_embed_manager = __commonJS({
         for (let i = 0; i < parsedEmbeds.length; i++) {
           await this.processEmbed(parsedEmbeds[i], syncContainer, ctx, i > 0, selfInfo, chain, {
             rawLine: embedLines[i],
-            ordinal: ordinals[i]
+            ordinal: ordinals[i],
+            syncContainer
           });
         }
         setTimeout(() => {
@@ -1025,6 +1494,18 @@ var require_embed_manager = __commonJS({
         if (options["block-ids"] === false) {
           embedContainer.addClass("sync-hide-block-ids");
         }
+      }
+      clearMarkerOptions(embedContainer) {
+        embedContainer.removeClass(
+          "sync-hide-marker",
+          "sync-marker-bullet",
+          "sync-marker-text",
+          "sync-marker-indent",
+          "sync-hide-block-ids"
+        );
+        embedContainer.style.removeProperty("--sync-marker-text");
+        embedContainer.style.removeProperty("--sync-marker-text-width");
+        embedContainer.style.removeProperty("--sync-marker-shift");
       }
       /**
        * Measure the width of a {marker:...} text replacement and publish it as
@@ -1104,13 +1585,15 @@ var require_embed_manager = __commonJS({
         return null;
       }
       async processEmbed(parsedEmbed, container, ctx, addGap, selfInfo = null, chain = [], identity = {}) {
-        var _a, _b, _c;
+        var _a, _b, _c, _d, _e;
         try {
-          const { line: cleanedLine, options } = parsedEmbed;
-          const match = cleanedLine.match(/!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/);
+          const { line: cleanedLine } = parsedEmbed;
+          const rawOptions = (_b = (_a = parsedEmbed.rawOptions) != null ? _a : parsedEmbed.options) != null ? _b : {};
+          const options = parsedEmbed.rawOptions ? parsedEmbed.options : this.resolveEmbedOptions(rawOptions);
+          const match = cleanedLine.match(/!\[\[([^\]|]+?)(?:\\?\|([^\]]*))?\]\]/);
           if (!match) return;
           let linkText = match[1];
-          let displayAlias = (_a = match[2]) == null ? void 0 : _a.trim();
+          let displayAlias = (_c = match[2]) == null ? void 0 : _c.replace(/\\\|/g, "|").trim();
           const hasDynamicPattern = /\{\{(date|time|title)/.test(linkText);
           if (hasDynamicPattern) {
             const cacheKey = `${linkText}-${ctx.sourcePath}`;
@@ -1154,8 +1637,8 @@ var require_embed_manager = __commonJS({
           const foldKey = this.foldState.keyFor(
             ctx.sourcePath,
             embedKey,
-            (_b = identity.rawLine) != null ? _b : cleanedLine,
-            (_c = identity.ordinal) != null ? _c : 0
+            (_d = identity.rawLine) != null ? _d : cleanedLine,
+            (_e = identity.ordinal) != null ? _e : 0
           );
           const embedContainer = container.createDiv("sync-embed");
           if (addGap) embedContainer.addClass("sync-embed-gap");
@@ -1168,14 +1651,33 @@ var require_embed_manager = __commonJS({
           const placeholderText = displayAlias || `${file.basename}${section ? "#" + section : ""}`;
           const placeholder = embedContainer.createDiv("sync-embed-placeholder");
           placeholder.setText(`Loading ${placeholderText}...`);
-          const renderAsCallout = options.callout !== void 0 ? options.callout : this.plugin.settings.renderAsCallout;
+          const renderAsCallout = options.callout === true;
           if (renderAsCallout) embedContainer.addClass("is-callout-style");
+          const embedMeta = {
+            rawOptions,
+            isEdgeLabel: Boolean(identity.isEdgeLabel),
+            isTableCell: Boolean(identity.isTableCell),
+            host: identity.host || null,
+            edgeLabel: identity.edgeLabel || null,
+            syncContainer: identity.syncContainer || container
+          };
           const observer = new IntersectionObserver((entries) => {
             entries.forEach((entry) => {
               if (entry.isIntersecting) {
                 observer.disconnect();
                 requestAnimationFrame(() => {
-                  this.loadEmbed(embedContainer, file, section, displayAlias, ctx, placeholder, options, [...chain, embedKey], foldKey);
+                  this.loadEmbed(
+                    embedContainer,
+                    file,
+                    section,
+                    displayAlias,
+                    ctx,
+                    placeholder,
+                    options,
+                    [...chain, embedKey],
+                    foldKey,
+                    embedMeta
+                  );
                 });
               }
             });
@@ -1189,8 +1691,19 @@ var require_embed_manager = __commonJS({
           this.renderError(container, `Error loading: ${error.message}`, addGap);
         }
       }
-      async loadEmbed(embedContainer, file, section, alias, ctx, placeholder, customOptions = {}, chain = [], foldKey = null) {
+      async loadEmbed(embedContainer, file, section, alias, ctx, placeholder, customOptions = {}, chain = [], foldKey = null, meta = {}) {
         try {
+          const rawOptions = meta.rawOptions || {};
+          const resolvedOptions = meta.rawOptions ? this.resolveEmbedOptions(rawOptions) : customOptions;
+          embedContainer.toggleClass("sync-seamless", resolvedOptions.seamless === true);
+          this.clearMarkerOptions(embedContainer);
+          this.applyMarkerOptions(embedContainer, resolvedOptions);
+          embedContainer.toggleClass("is-callout-style", resolvedOptions.callout === true);
+          if (Object.keys(resolvedOptions).length > 0) {
+            embedContainer.dataset.customOptions = JSON.stringify(resolvedOptions);
+          } else {
+            delete embedContainer.dataset.customOptions;
+          }
           const component = new Component();
           const leaf = new WorkspaceLeaf(this.plugin.app);
           component.load();
@@ -1201,7 +1714,13 @@ var require_embed_manager = __commonJS({
             alias,
             component,
             leaf,
-            customOptions,
+            customOptions: resolvedOptions,
+            rawOptions,
+            isEdgeLabel: Boolean(meta.isEdgeLabel),
+            isTableCell: Boolean(meta.isTableCell),
+            host: meta.host || null,
+            edgeLabel: meta.edgeLabel || null,
+            syncContainer: meta.syncContainer || null,
             sourcePath: ctx.sourcePath,
             foldKey
           };
@@ -1235,10 +1754,18 @@ var require_embed_manager = __commonJS({
           view.containerEl.dataset.syncEmbedChain = chainJSON;
           this.embedRegistry.set(embedContainer, embedData);
           this.activeEmbeds.add(embedData);
-          if (customOptions.height) embedContainer.style.setProperty("--sync-embed-height", customOptions.height);
-          if (customOptions.maxHeight) embedContainer.style.setProperty("--sync-max-height", customOptions.maxHeight);
-          if (customOptions.collapse === true) embedContainer.addClass("is-collapsed");
-          const renderAsCallout = customOptions.callout !== void 0 ? customOptions.callout : this.plugin.settings.renderAsCallout;
+          if (!embedData.isEdgeLabel && rawOptions.height !== void 0) {
+            const height = toCssLength(resolvedOptions.height);
+            if (height) embedContainer.style.setProperty("--sync-embed-height", height);
+          }
+          if (rawOptions.maxHeight !== void 0) {
+            const maxHeight = toCssLength(resolvedOptions.maxHeight);
+            if (maxHeight) embedContainer.style.setProperty("--sync-max-height", maxHeight);
+          }
+          const renderAsCallout = resolvedOptions.callout === true;
+          if (resolvedOptions.collapse === true && renderAsCallout) {
+            embedContainer.addClass("is-collapsed");
+          }
           const headerTitle = alias || (section ? `${file.basename} > ${section}` : file.basename);
           if (section) {
             const content = view.editor.getValue();
@@ -1255,8 +1782,7 @@ var require_embed_manager = __commonJS({
             }
             await this.viewportController.setupSectionViewport(embedData);
           }
-          const defaultTitle = customOptions.seamless === true ? false : this.plugin.settings.showInlineTitle;
-          const userWantsTitle = customOptions.title !== void 0 ? customOptions.title : defaultTitle;
+          const userWantsTitle = resolvedOptions.title === true;
           if (renderAsCallout || userWantsTitle) {
             this.setupHeaderUI(embedData, headerTitle, renderAsCallout, !!section);
           }
@@ -1268,8 +1794,8 @@ var require_embed_manager = __commonJS({
           placeholder.replaceWith(view.containerEl);
           embedContainer.removeClass("sync-embed-loading");
           ctx.addChild(component);
-          if (embedContainer.hasClass("sync-marker-text")) {
-            this.measureMarkerText(embedData, `${customOptions.marker} `);
+          if (embedContainer.hasClass("sync-marker-text") && resolvedOptions.marker) {
+            this.measureMarkerText(embedData, `${resolvedOptions.marker} `);
           }
           if (section && embedData.viewportActive) {
             this.viewportController.remeasureViewport(embedData);
@@ -1280,15 +1806,40 @@ var require_embed_manager = __commonJS({
           placeholder.addClass("sync-embed-error");
         }
       }
+      getOwnHeaderElements(embedData) {
+        var _a, _b, _c;
+        const viewEl = (_a = embedData.view) == null ? void 0 : _a.containerEl;
+        if (!viewEl) return [];
+        const headers = [];
+        for (const child of Array.from(viewEl.children)) {
+          if ((_b = child.classList) == null ? void 0 : _b.contains("sync-embed-header")) headers.push(child);
+        }
+        const viewContent = viewEl.querySelector(":scope > .view-content") || viewEl.querySelector(".view-content");
+        if (viewContent) {
+          for (const child of Array.from(viewContent.children)) {
+            if ((_c = child.classList) == null ? void 0 : _c.contains("sync-embed-header")) headers.push(child);
+          }
+        }
+        return headers;
+      }
+      removeOwnHeaderUI(embedData) {
+        embedData._headerGen = (embedData._headerGen || 0) + 1;
+        for (const el of this.getOwnHeaderElements(embedData)) {
+          el.remove();
+        }
+      }
       setupHeaderUI(embedData, displayTitle, renderAsCallout, isSection) {
         const { view, file, section, containerEl } = embedData;
+        const gen = (embedData._headerGen || 0) + 1;
+        embedData._headerGen = gen;
         requestAnimationFrame(() => {
           setTimeout(() => {
+            if (embedData._headerGen !== gen || !(containerEl == null ? void 0 : containerEl.isConnected)) return;
             const titleEl = view.containerEl.querySelector(".inline-title");
             if (titleEl) titleEl.style.display = "none";
-            const viewContent = view.containerEl.querySelector(".view-content");
+            const viewContent = view.containerEl.querySelector(":scope > .view-content") || view.containerEl.querySelector(".view-content");
             if (!viewContent) return;
-            if (view.containerEl.querySelector(".sync-embed-header")) return;
+            if (this.getOwnHeaderElements(embedData).length > 0) return;
             const headerUI = document.createElement("div");
             headerUI.className = "sync-embed-header";
             if (renderAsCallout) {
@@ -1314,6 +1865,79 @@ var require_embed_manager = __commonJS({
             }
           }, 100);
         });
+      }
+      refreshAllEmbeds() {
+        const s = this.plugin.settings;
+        if (typeof document !== "undefined") {
+          document.querySelectorAll(".sync-container").forEach((container) => {
+            const isEdgeHost = Boolean(container.closest(".sync-edge-host"));
+            container.style.setProperty(
+              "--sync-embed-height",
+              isEdgeHost ? "auto" : toCssLength(s.embedHeight) || "auto"
+            );
+            container.style.setProperty("--sync-max-height", toCssLength(s.maxEmbedHeight) || "none");
+            container.style.setProperty("--sync-gap", toCssLength(s.gapBetweenEmbeds) || "16px");
+            if (Array.isArray(container._syncRawEmbedOptions)) {
+              const resolvedList = container._syncRawEmbedOptions.map((raw) => this.resolveEmbedOptions(raw));
+              this.applyContainerStyleClasses(container, resolvedList);
+            }
+          });
+        }
+        for (const embedData of this.activeEmbeds) {
+          const rawOptions = embedData.rawOptions || {};
+          const prev = embedData.customOptions || {};
+          const next = this.resolveEmbedOptions(rawOptions);
+          embedData.customOptions = next;
+          const { containerEl, file, section, alias } = embedData;
+          if (!containerEl) continue;
+          if (Object.keys(next).length > 0) {
+            containerEl.dataset.customOptions = JSON.stringify(next);
+          } else {
+            delete containerEl.dataset.customOptions;
+          }
+          if (embedData.isTableCell && embedData.host && !embedData.isEdgeLabel) {
+            embedData.host.style.width = rawOptions.width !== void 0 ? toCssLength(next.width) || "" : "";
+          }
+          if (embedData.isEdgeLabel && embedData.host && embedData.edgeLabel) {
+            this.applyEdgeLabelSizing(embedData.host, embedData.edgeLabel, next);
+          } else if (!embedData.isEdgeLabel && rawOptions.height !== void 0) {
+            const height = toCssLength(next.height);
+            if (height) containerEl.style.setProperty("--sync-embed-height", height);
+          } else {
+            containerEl.style.removeProperty("--sync-embed-height");
+          }
+          if (rawOptions.maxHeight !== void 0) {
+            const maxHeight = toCssLength(next.maxHeight);
+            if (maxHeight) containerEl.style.setProperty("--sync-max-height", maxHeight);
+          } else {
+            containerEl.style.removeProperty("--sync-max-height");
+          }
+          containerEl.toggleClass("sync-seamless", next.seamless === true);
+          this.clearMarkerOptions(containerEl);
+          this.applyMarkerOptions(containerEl, next);
+          if (containerEl.hasClass("sync-marker-text") && next.marker) {
+            this.measureMarkerText(embedData, `${next.marker} `);
+          }
+          const prevCallout = prev.callout === true;
+          const nextCallout = next.callout === true;
+          containerEl.toggleClass("is-callout-style", nextCallout);
+          if (!nextCallout) {
+            containerEl.removeClass("is-collapsed");
+          } else if (prevCallout !== nextCallout || rawOptions.collapse === void 0 && prev.collapse !== next.collapse) {
+            containerEl.toggleClass("is-collapsed", next.collapse === true);
+          }
+          const prevTitle = prev.title === true;
+          const nextTitle = next.title === true;
+          const prevHasHeader = prevCallout || prevTitle;
+          const nextHasHeader = nextCallout || nextTitle;
+          if (prevCallout !== nextCallout || prevHasHeader !== nextHasHeader) {
+            this.removeOwnHeaderUI(embedData);
+            if (nextHasHeader) {
+              const headerTitle = alias || (section ? `${file.basename} > ${section}` : file.basename);
+              this.setupHeaderUI(embedData, headerTitle, nextCallout, !!section);
+            }
+          }
+        }
       }
       hideProperties(embedData) {
         const { view } = embedData;
@@ -1751,6 +2375,7 @@ Available: ${availableLevels.join(", ")}`,
 var require_reading_mode = __commonJS({
   "src/reading-mode.js"(exports2, module2) {
     var { MarkdownView: MarkdownView2 } = require("obsidian");
+    var { findSyncLinks, optionsOfInner } = require_sync_links();
     var ReadingModeController2 = class {
       constructor(plugin) {
         this.plugin = plugin;
@@ -1793,14 +2418,27 @@ var require_reading_mode = __commonJS({
        *   false     — embeds explicitly opt out
        *   undefined — no embed sets readingMode; caller falls back to the global setting
        */
-      getReadingModePreference(content) {
+      getReadingModePreference(content, sourcePath = "") {
         let anyTrue = false;
         let anyFalse = false;
         let inSyncBlock = false;
+        const defaultSyncEmbed = this.plugin.settings.defaultSyncEmbed === true;
         for (const rawLine of content.split("\n")) {
           const line = rawLine.trim();
           if (!inSyncBlock) {
-            if (/^`{3,}sync$/.test(line)) inSyncBlock = true;
+            if (/^`{3,}sync$/.test(line)) {
+              inSyncBlock = true;
+              continue;
+            }
+            for (const link of findSyncLinks(line, {
+              defaultSyncEmbed,
+              app: this.plugin.app,
+              sourcePath
+            })) {
+              const value = optionsOfInner(link.inner).readingMode;
+              if (value === true) anyTrue = true;
+              else if (value === false) anyFalse = true;
+            }
             continue;
           }
           if (/^`{3,}$/.test(line)) {
@@ -1818,7 +2456,7 @@ var require_reading_mode = __commonJS({
       }
       async noteWantsReadingMode(file) {
         const content = await this.plugin.app.vault.cachedRead(file);
-        const preference = this.getReadingModePreference(content);
+        const preference = this.getReadingModePreference(content, file.path);
         if (preference !== void 0) return preference;
         return this.plugin.settings.openSyncNotesInReadingMode === true;
       }
@@ -1850,7 +2488,8 @@ var require_reading_mode = __commonJS({
 // src/link-updater.js
 var require_link_updater = __commonJS({
   "src/link-updater.js"(exports2, module2) {
-    var { TFolder, Notice: Notice2 } = require("obsidian");
+    var { TFolder, TFile, Notice: Notice2 } = require("obsidian");
+    var { LINK_PATTERN, isSyncLinkInner, optionsOfInner } = require_sync_links();
     var FLUSH_DELAY = 100;
     var LinkUpdater2 = class {
       constructor(plugin) {
@@ -1901,7 +2540,7 @@ var require_link_updater = __commonJS({
             this.plugin.log("Could not read for link update:", file.path, error);
             continue;
           }
-          if (!/(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*sync[ \t]*(\n|$)/i.test(content)) continue;
+          if (!this.mayContainManagedInlineLink(content) && !/(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*sync[ \t]*(\n|$)/i.test(content)) continue;
           const preview = this.rewriteContent(content, renames, file.path);
           if (preview.count === 0) continue;
           try {
@@ -1919,6 +2558,9 @@ var require_link_updater = __commonJS({
             console.error("Sync Embeds: Failed to update sync links in", file.path, error);
           }
         }
+        const canvas = await this.updateCanvases(renames);
+        filesTouched += canvas.files;
+        linksUpdated += canvas.links;
         if (linksUpdated > 0) {
           this.plugin.log(`Updated ${linksUpdated} sync embed link(s) across ${filesTouched} note(s)`);
           new Notice2(
@@ -1955,6 +2597,12 @@ var require_link_updater = __commonJS({
               length: fenceMatch[1].length,
               isSync: fenceMatch[2].trim().toLowerCase() === "sync"
             };
+            continue;
+          }
+          const inline = this.rewriteInlineLine(lines[i], renames, sourcePath);
+          if (inline.line !== lines[i]) {
+            lines[i] = inline.line;
+            count += inline.count;
           }
         }
         return { content: count > 0 ? lines.join("\n") : content, count };
@@ -1962,24 +2610,119 @@ var require_link_updater = __commonJS({
       rewriteLine(line, renames, sourcePath) {
         let count = 0;
         const rewritten = line.replace(/!\[\[([^\[\]]+)\]\]/g, (full, inner) => {
-          if (inner.includes("{{")) return full;
-          let cut = inner.length;
-          for (const char of ["#", "|", "{"]) {
-            const index = inner.indexOf(char);
-            if (index !== -1 && index < cut) cut = index;
-          }
-          const rawPath = inner.slice(0, cut);
-          const rest = inner.slice(cut);
-          const trimmed = rawPath.trim();
-          if (!trimmed) return full;
-          const leading = rawPath.slice(0, rawPath.length - rawPath.trimStart().length);
-          const trailing = rawPath.slice(rawPath.trimEnd().length);
-          const updated = this.resolveNewPath(trimmed, renames, sourcePath);
-          if (!updated || updated === trimmed) return full;
+          const updated = this.rewriteInner(inner, renames, sourcePath);
+          if (updated === null) return full;
           count++;
-          return `![[${leading}${updated}${trailing}${rest}]]`;
+          return `![[${updated}]]`;
         });
         return { line: rewritten, count };
+      }
+      mayContainManagedInlineLink(text) {
+        if (typeof text !== "string") return false;
+        if (text.includes("sync-embed")) return true;
+        return this.plugin.settings.defaultSyncEmbed === true && text.includes("}]]");
+      }
+      shouldRewriteInlineLink(bang, inner) {
+        if (isSyncLinkInner(inner)) return true;
+        return this.plugin.settings.defaultSyncEmbed === true && bang === "!" && optionsOfInner(inner)["sync-embed"] !== false;
+      }
+      /** Rewrite the inline sync links (`[[…{sync-embed:true}]]`, with or without `!`) of a line. */
+      rewriteInlineLine(line, renames, sourcePath) {
+        if (!this.mayContainManagedInlineLink(line)) return { line, count: 0 };
+        let count = 0;
+        const pattern = new RegExp(LINK_PATTERN.source, "g");
+        const rewritten = line.replace(pattern, (full, bang, inner) => {
+          if (!this.shouldRewriteInlineLink(bang, inner)) return full;
+          const updated = this.rewriteInner(inner, renames, sourcePath);
+          if (updated === null) return full;
+          count++;
+          return `${bang}[[${updated}]]`;
+        });
+        return { line: rewritten, count };
+      }
+      /**
+       * Inline sync links can also sit in canvases — edge labels and text cards (an
+       * edge label pointing at a usages note, say). Open canvases are updated through
+       * their live view so its next save can't write the old text back.
+       */
+      async updateCanvases(renames) {
+        const app = this.plugin.app;
+        const result = { files: 0, links: 0 };
+        const rewriteData = (data, sourcePath) => {
+          let links = 0;
+          const fix = (text) => {
+            if (typeof text !== "string" || !text.includes("[[")) return text;
+            const r = this.rewriteContent(text, renames, sourcePath);
+            links += r.count;
+            return r.content;
+          };
+          for (const node of data.nodes || []) if (node.type === "text") node.text = fix(node.text);
+          for (const edge of data.edges || []) if (edge.label) edge.label = fix(edge.label);
+          return links;
+        };
+        const openCanvases = /* @__PURE__ */ new Map();
+        app.workspace.iterateAllLeaves((leaf) => {
+          var _a, _b, _c;
+          const canvas = (_a = leaf.view) == null ? void 0 : _a.canvas;
+          const path = (_c = (_b = leaf.view) == null ? void 0 : _b.file) == null ? void 0 : _c.path;
+          if (canvas && path && !openCanvases.has(path)) openCanvases.set(path, canvas);
+        });
+        for (const file of app.vault.getFiles()) {
+          if (!(file instanceof TFile) || file.extension !== "canvas") continue;
+          try {
+            const live = openCanvases.get(file.path);
+            if (live) {
+              const data = live.getData();
+              if (!this.mayContainManagedInlineLink(JSON.stringify(data))) continue;
+              const links2 = rewriteData(data, file.path);
+              if (links2 === 0) continue;
+              live.setData(data);
+              live.requestSave();
+              result.files++;
+              result.links += links2;
+              continue;
+            }
+            const content = await app.vault.cachedRead(file);
+            if (!this.mayContainManagedInlineLink(content)) continue;
+            let links = 0;
+            await app.vault.process(file, (text) => {
+              const data = JSON.parse(text);
+              links = rewriteData(data, file.path);
+              return links > 0 ? JSON.stringify(data, null, "	") : text;
+            });
+            if (links > 0) {
+              result.files++;
+              result.links += links;
+            }
+          } catch (error) {
+            console.error("Sync Embeds: Failed to update sync links in canvas", file.path, error);
+          }
+        }
+        return result;
+      }
+      /**
+       * The new body of one link (`path#section|alias{options}`) after the renames,
+       * or null when it does not change.
+       */
+      rewriteInner(inner, renames, sourcePath) {
+        if (inner.includes("{{")) return null;
+        let cut = inner.length;
+        for (const char of ["#", "|", "{"]) {
+          const index = inner.indexOf(char);
+          if (index !== -1 && index < cut) cut = index;
+        }
+        if (cut > 0 && inner[cut] === "|" && inner[cut - 1] === "\\") {
+          cut--;
+        }
+        const rawPath = inner.slice(0, cut);
+        const rest = inner.slice(cut);
+        const trimmed = rawPath.trim();
+        if (!trimmed) return null;
+        const leading = rawPath.slice(0, rawPath.length - rawPath.trimStart().length);
+        const trailing = rawPath.slice(rawPath.trimEnd().length);
+        const updated = this.resolveNewPath(trimmed, renames, sourcePath);
+        if (!updated || updated === trimmed) return null;
+        return `${leading}${updated}${trailing}${rest}`;
       }
       /**
        * The link text a sync embed should now use, or null when this link did not
@@ -2043,84 +2786,438 @@ var require_link_updater = __commonJS({
   }
 });
 
+// src/inline-embeds.js
+var require_inline_embeds = __commonJS({
+  "src/inline-embeds.js"(exports2, module2) {
+    var { Component, MarkdownRenderer, editorInfoField, editorLivePreviewField } = require("obsidian");
+    var { StateField, StateEffect, Prec } = require("@codemirror/state");
+    var { Decoration, EditorView, WidgetType } = require("@codemirror/view");
+    var { syntaxTree } = require("@codemirror/language");
+    var {
+      findSyncLinks,
+      findOptOutEmbeds,
+      isSyncLinkInner,
+      optionsOfInner,
+      stripOptionsFromInner,
+      normalizeLinkInner,
+      isEmbeddableMarkdownTarget,
+      occurrencesBefore
+    } = require_sync_links();
+    var refreshSyncLinksEffect = StateEffect.define();
+    var InlineEmbeds2 = class {
+      constructor(plugin) {
+        this.plugin = plugin;
+      }
+      register() {
+        const plugin = this.plugin;
+        plugin.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
+        plugin.registerEditorExtension(Prec.highest(this.createLivePreviewField()));
+      }
+      refreshLivePreview() {
+        var _a, _b, _c;
+        (_c = (_b = (_a = this.plugin.app) == null ? void 0 : _a.workspace) == null ? void 0 : _b.iterateAllLeaves) == null ? void 0 : _c.call(_b, (leaf) => {
+          var _a2, _b2;
+          const cm = (_b2 = (_a2 = leaf.view) == null ? void 0 : _a2.editor) == null ? void 0 : _b2.cm;
+          if (cm == null ? void 0 : cm.dispatch) {
+            cm.dispatch({ effects: refreshSyncLinksEffect.of(null) });
+          }
+        });
+      }
+      // ---------- reading view ----------
+      /**
+       * The link body (`Note#H|Alias{...}`) behind an element Obsidian rendered for a
+       * wikilink, or null when it is not an inline sync link.
+       *
+       * Obsidian splits `[[Note|Alias{opts}]]` into target `Note` and alias
+       * `Alias{opts}`, and `[[Note{opts}]]` keeps the options on the target, so both
+       * halves are checked.
+       */
+      innerOf(el) {
+        let target;
+        let alias;
+        if (el.matches(".internal-embed")) {
+          target = el.getAttribute("src") || "";
+          alias = el.getAttribute("alt") || "";
+        } else {
+          target = el.getAttribute("data-href") || el.getAttribute("href") || "";
+          alias = el.textContent || "";
+        }
+        if (isSyncLinkInner(target)) return normalizeLinkInner(target);
+        if (alias && alias !== target && isSyncLinkInner(alias)) {
+          return normalizeLinkInner(`${target.replace(/\\$/, "")}|${alias}`);
+        }
+        return null;
+      }
+      buildDefaultEmbedInner(el) {
+        const target = (el.getAttribute("src") || "").replace(/\\$/, "");
+        const alias = el.getAttribute("alt") || "";
+        if (!target) return null;
+        if (!alias) return normalizeLinkInner(target);
+        const hasOptionsOnAlias = /\{[^{}\[\]\n]*\}$/.test(alias.trim());
+        if (hasOptionsOnAlias || alias !== target && alias !== target.replace("#", " > ")) {
+          return normalizeLinkInner(`${target}|${alias}`);
+        }
+        return normalizeLinkInner(target);
+      }
+      postProcess(el, ctx) {
+        const candidates = el.querySelectorAll(".internal-embed, a.internal-link");
+        if (candidates.length === 0) return;
+        const defaultSyncEmbed = this.plugin.settings.defaultSyncEmbed === true;
+        let sectionInfo = null;
+        let sectionInfoRead = false;
+        const seenHere = /* @__PURE__ */ new Map();
+        for (const candidate of candidates) {
+          if (candidate.closest(".sync-container, .sync-inline-host, .sync-embed-optout")) continue;
+          const isEmbedEl = candidate.matches(".internal-embed");
+          if (isEmbedEl) {
+            const target = candidate.getAttribute("src") || "";
+            const alias = candidate.getAttribute("alt") || "";
+            const targetOptOut = optionsOfInner(target)["sync-embed"] === false;
+            const aliasOptOut = alias && alias !== target && optionsOfInner(alias)["sync-embed"] === false;
+            if (targetOptOut || aliasOptOut) {
+              if (targetOptOut) {
+                const cleanInner = stripOptionsFromInner(target);
+                const wrapper = createDiv("sync-embed-optout");
+                const comp = new Component();
+                comp.load();
+                ctx.addChild(comp);
+                candidate.replaceWith(wrapper);
+                MarkdownRenderer.render(
+                  this.plugin.app,
+                  `![[${cleanInner}]]`,
+                  wrapper,
+                  ctx.sourcePath,
+                  comp
+                ).catch((error) => console.error("Sync Embeds: opt-out embed failed", error));
+              }
+              continue;
+            }
+          }
+          let inner = this.innerOf(candidate);
+          if (!inner && defaultSyncEmbed && isEmbedEl && !candidate.matches(".media-embed, .image-embed, .audio-embed, .video-embed, .pdf-embed, .canvas-embed")) {
+            const candidateInner = this.buildDefaultEmbedInner(candidate);
+            if (candidateInner && isEmbeddableMarkdownTarget(candidateInner, this.plugin.app, ctx.sourcePath)) {
+              inner = candidateInner;
+            }
+          }
+          if (!inner) continue;
+          if (!sectionInfoRead) {
+            sectionInfoRead = true;
+            sectionInfo = ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
+          }
+          const effectiveSectionInfo = sectionInfo || (ctx.getSectionInfo ? ctx.getSectionInfo(candidate) : null);
+          const host = createDiv("sync-inline-host");
+          candidate.replaceWith(host);
+          const normalizedInner = normalizeLinkInner(inner);
+          const repeat = seenHere.get(normalizedInner) || 0;
+          seenHere.set(normalizedInner, repeat + 1);
+          let ordinal = repeat;
+          if (effectiveSectionInfo) {
+            const lines = effectiveSectionInfo.text.split("\n");
+            const before = lines.slice(0, effectiveSectionInfo.lineStart).join("\n");
+            ordinal += findSyncLinks(before, {
+              defaultSyncEmbed,
+              app: this.plugin.app,
+              sourcePath: ctx.sourcePath
+            }).filter((link) => normalizeLinkInner(link.inner) === normalizedInner).length;
+          }
+          this.plugin.embedManager.renderInlineEmbed(inner, host, ctx, {
+            selfInfo: effectiveSectionInfo,
+            ordinal
+          }).catch((error) => console.error("Sync Embeds: inline embed failed", error));
+        }
+      }
+      // ---------- live preview ----------
+      createLivePreviewField() {
+        const manager = this;
+        const isLivePreview = (state) => state.field(editorLivePreviewField, false) === true;
+        const build = (state) => {
+          var _a, _b, _c, _d, _e, _f;
+          if (!isLivePreview(state)) return Decoration.none;
+          const text = state.doc.toString();
+          if (!text.includes("[[")) return Decoration.none;
+          const defaultSyncEmbed = manager.plugin.settings.defaultSyncEmbed === true;
+          const sourcePath = ((_b = (_a = state.field(editorInfoField, false)) == null ? void 0 : _a.file) == null ? void 0 : _b.path) || ((_f = (_e = (_d = (_c = manager.plugin.app) == null ? void 0 : _c.workspace) == null ? void 0 : _d.getActiveFile) == null ? void 0 : _e.call(_d)) == null ? void 0 : _f.path) || "";
+          const links = findSyncLinks(text, {
+            defaultSyncEmbed,
+            app: manager.plugin.app,
+            sourcePath
+          });
+          const optOuts = defaultSyncEmbed || text.includes("sync-embed") ? findOptOutEmbeds(text) : [];
+          if (links.length === 0 && optOuts.length === 0) return Decoration.none;
+          const tree = syntaxTree(state);
+          const ranges = [];
+          const placeDecoration = (from, to, widget) => {
+            const nodeName = tree.resolveInner(from, 1).name || "";
+            if (/code|math|comment/i.test(nodeName)) return;
+            if (state.selection.ranges.some((r) => r.from <= to && r.to >= from)) return;
+            const line = state.doc.lineAt(from);
+            const alone = line.to >= to && line.text.slice(0, from - line.from).trim() === "" && line.text.slice(to - line.from).trim() === "";
+            if (alone) {
+              ranges.push(Decoration.replace({ widget, block: true }).range(line.from, line.to));
+            } else {
+              ranges.push(Decoration.replace({ widget }).range(from, to));
+            }
+          };
+          for (const link of links) {
+            placeDecoration(
+              link.from,
+              link.to,
+              new SyncLinkWidget(manager.plugin, link.inner, sourcePath, link.raw)
+            );
+          }
+          for (const link of optOuts) {
+            placeDecoration(
+              link.from,
+              link.to,
+              new SyncOptOutWidget(manager.plugin, link.cleanInner, sourcePath)
+            );
+          }
+          return Decoration.set(ranges, true);
+        };
+        return StateField.define({
+          create: build,
+          update(value, tr) {
+            const modeChanged = isLivePreview(tr.startState) !== isLivePreview(tr.state);
+            const refreshed = tr.effects.some((e) => e.is(refreshSyncLinksEffect));
+            if (tr.docChanged || tr.selection || modeChanged || refreshed) return build(tr.state);
+            return value;
+          },
+          provide: (field) => EditorView.decorations.from(field)
+        });
+      }
+    };
+    var SyncLinkWidget = class extends WidgetType {
+      constructor(plugin, inner, sourcePath, raw) {
+        super();
+        this.plugin = plugin;
+        this.inner = inner;
+        this.sourcePath = sourcePath;
+        this.raw = raw;
+      }
+      eq(other) {
+        return other.inner === this.inner && other.sourcePath === this.sourcePath;
+      }
+      toDOM(view) {
+        const host = createDiv("sync-inline-host");
+        const component = new Component();
+        component.load();
+        host.syncInlineComponent = component;
+        const ctx = {
+          sourcePath: this.sourcePath,
+          addChild: (child) => component.addChild(child),
+          getSectionInfo: () => null
+        };
+        requestAnimationFrame(() => {
+          var _a, _b;
+          let selfInfo = null;
+          let ordinal = 0;
+          const inTableWidget = Boolean(host.closest(".cm-table-widget") || ((_b = (_a = view.dom) == null ? void 0 : _a.closest) == null ? void 0 : _b.call(_a, ".cm-table-widget")));
+          if (!inTableWidget) {
+            try {
+              const pos = view.posAtDOM(host);
+              const text = view.state.doc.toString();
+              const line = view.state.doc.lineAt(pos);
+              selfInfo = { text, lineStart: line.number - 1, lineEnd: line.number - 1 };
+              ordinal = occurrencesBefore(text, this.raw, pos);
+            } catch (e) {
+            }
+          }
+          this.plugin.embedManager.renderInlineEmbed(this.inner, host, ctx, { selfInfo, ordinal }).catch((error) => console.error("Sync Embeds: inline embed failed", error));
+        });
+        return host;
+      }
+      destroy(dom) {
+        var _a;
+        (_a = dom.syncInlineComponent) == null ? void 0 : _a.unload();
+        dom.syncInlineComponent = null;
+      }
+      ignoreEvent() {
+        return true;
+      }
+    };
+    var SyncOptOutWidget = class _SyncOptOutWidget extends WidgetType {
+      constructor(plugin, cleanInner, sourcePath) {
+        super();
+        this.plugin = plugin;
+        this.cleanInner = cleanInner;
+        this.sourcePath = sourcePath;
+      }
+      eq(other) {
+        return other instanceof _SyncOptOutWidget && other.cleanInner === this.cleanInner && other.sourcePath === this.sourcePath;
+      }
+      toDOM() {
+        const wrapper = createDiv("sync-embed-optout");
+        const component = new Component();
+        component.load();
+        wrapper.syncOptOutComponent = component;
+        MarkdownRenderer.render(
+          this.plugin.app,
+          `![[${this.cleanInner}]]`,
+          wrapper,
+          this.sourcePath,
+          component
+        ).catch((error) => console.error("Sync Embeds: opt-out embed failed", error));
+        return wrapper;
+      }
+      destroy(dom) {
+        var _a;
+        (_a = dom.syncOptOutComponent) == null ? void 0 : _a.unload();
+        dom.syncOptOutComponent = null;
+      }
+    };
+    module2.exports = InlineEmbeds2;
+  }
+});
+
 // src/settings.js
 var require_settings = __commonJS({
   "src/settings.js"(exports2, module2) {
     var { PluginSettingTab, Setting, Notice: Notice2 } = require("obsidian");
+    var { toCssLength } = require_sync_links();
     var SyncEmbedsSettingTab2 = class extends PluginSettingTab {
       constructor(app, plugin) {
         super(app, plugin);
         this.plugin = plugin;
+        this.customFields = /* @__PURE__ */ new Set();
       }
       display() {
         const { containerEl } = this;
         containerEl.empty();
         containerEl.createEl("h2", { text: "Sync Embeds Settings" });
-        containerEl.createEl("h3", { text: "Appearance" });
-        new Setting(containerEl).setName("Render as callout").setDesc("Render embeds as callouts with sticky headers and collapse functionality").addToggle((toggle) => toggle.setValue(this.plugin.settings.renderAsCallout).onChange(async (value) => {
+        containerEl.createEl("h3", { text: "Default Embed Flags" });
+        containerEl.createEl("p", {
+          cls: "sync-settings-section-desc",
+          text: "Default values applied when an embed omits a {flag:value} option. Any per-embed option still overrides these defaults."
+        });
+        new Setting(containerEl).setName("Seamless (seamless)").setDesc("Default for {seamless}: dissolve the embed container so embedded text sits inline with the host note. Override with {seamless:false}.").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultSeamless === true).onChange(async (value) => {
+          this.plugin.settings.defaultSeamless = value;
+          await this.plugin.saveSettings();
+        }));
+        new Setting(containerEl).setName("Show block IDs (block-ids)").setDesc("Default for {block-ids}: show trailing ^blockid markers inside embeds. Turn off to hide them by default; override with {block-ids:true}.").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultBlockIds !== false).onChange(async (value) => {
+          this.plugin.settings.defaultBlockIds = value;
+          await this.plugin.saveSettings();
+        }));
+        new Setting(containerEl).setName("Show bounding box (box)").setDesc("Default for {box}: show the outer container border and padding when seamless is off. Override with {box:false}.").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultBox !== false).onChange(async (value) => {
+          this.plugin.settings.defaultBox = value;
+          await this.plugin.saveSettings();
+        }));
+        new Setting(containerEl).setName("Show title (title)").setDesc("Default for {title}: display the note/section title header on embeds (not applicable when seamless hides titles unless set to always).").addDropdown((dropdown) => {
+          const raw = this.plugin.settings.showInlineTitle;
+          const current = raw === "always" ? "always" : raw === false ? "false" : "auto";
+          dropdown.addOption("auto", "Show (hidden when seamless)").addOption("always", "Always show (including seamless)").addOption("false", "Hide").setValue(current).onChange(async (value) => {
+            this.plugin.settings.showInlineTitle = value === "always" ? "always" : value === "false" ? false : true;
+            await this.plugin.saveSettings();
+          });
+        });
+        new Setting(containerEl).setName("Render as callout (callout)").setDesc("Default for {callout}: render embeds as foldable callout cards with sticky headers.").addToggle((toggle) => toggle.setValue(this.plugin.settings.renderAsCallout === true).onChange(async (value) => {
           this.plugin.settings.renderAsCallout = value;
           await this.plugin.saveSettings();
         }));
-        new Setting(containerEl).setName("Embed height").setDesc("Default height for embeds").addDropdown((dropdown) => dropdown.addOption("auto", "Auto (fit content)").addOption("300px", "Compact (300px)").addOption("500px", "Normal (500px)").addOption("700px", "Large (700px)").addOption("custom", "Custom").setValue(this.getHeightPreset()).onChange(async (value) => {
-          if (value !== "custom") {
-            this.plugin.settings.embedHeight = value;
-            await this.plugin.saveSettings();
-            this.display();
-          } else {
-            this.display();
-          }
-        }));
-        if (this.getHeightPreset() === "custom") {
-          new Setting(containerEl).setName("Custom height").setDesc("Enter a custom height (e.g., 450px, 60vh)").addText((text) => text.setPlaceholder("e.g., 450px, 60vh").setValue(this.plugin.settings.embedHeight).onChange(async (value) => {
-            if (this.validateCSSValue(value)) {
-              this.plugin.settings.embedHeight = value;
-              await this.plugin.saveSettings();
-            }
-          }));
-        }
-        new Setting(containerEl).setName("Maximum height").setDesc("Maximum height before scrolling").addDropdown((dropdown) => dropdown.addOption("none", "None (no limit)").addOption("400px", "Compact (400px)").addOption("600px", "Normal (600px)").addOption("80vh", "Large (80vh)").addOption("custom", "Custom").setValue(this.getMaxHeightPreset()).onChange(async (value) => {
-          if (value !== "custom") {
-            this.plugin.settings.maxEmbedHeight = value;
-            await this.plugin.saveSettings();
-            this.display();
-          } else {
-            this.display();
-          }
-        }));
-        if (this.getMaxHeightPreset() === "custom") {
-          new Setting(containerEl).setName("Custom maximum height").setDesc("Enter a custom maximum height (e.g., 550px, 70vh)").addText((text) => text.setPlaceholder("e.g., 550px, 70vh").setValue(this.plugin.settings.maxEmbedHeight).onChange(async (value) => {
-            if (this.validateCSSValue(value)) {
-              this.plugin.settings.maxEmbedHeight = value;
-              await this.plugin.saveSettings();
-            }
-          }));
-        }
-        new Setting(containerEl).setName("Gap between embeds").setDesc("Spacing between multiple embeds in a sync block").addDropdown((dropdown) => dropdown.addOption("8px", "Compact (8px)").addOption("16px", "Normal (16px)").addOption("24px", "Spacious (24px)").addOption("custom", "Custom").setValue(this.getGapPreset()).onChange(async (value) => {
-          if (value !== "custom") {
-            this.plugin.settings.gapBetweenEmbeds = value;
-            await this.plugin.saveSettings();
-            this.display();
-          } else {
-            this.display();
-          }
-        }));
-        if (this.getGapPreset() === "custom") {
-          new Setting(containerEl).setName("Custom gap").setDesc("Enter a custom gap (e.g., 20px, 1.5rem)").addText((text) => text.setPlaceholder("e.g., 20px, 1.5rem").setValue(this.plugin.settings.gapBetweenEmbeds).onChange(async (value) => {
-            if (this.validateCSSValue(value)) {
-              this.plugin.settings.gapBetweenEmbeds = value;
-              await this.plugin.saveSettings();
-            }
-          }));
-        }
-        containerEl.createEl("h3", { text: "Behavior" });
-        new Setting(containerEl).setName("Collapse properties by default").setDesc("Hide frontmatter/properties in embeds by default").addToggle((toggle) => toggle.setValue(this.plugin.settings.collapsePropertiesByDefault).onChange(async (value) => {
-          this.plugin.settings.collapsePropertiesByDefault = value;
+        new Setting(containerEl).setName("Start collapsed (collapse)").setDesc("Default for {collapse}: start embeds folded when callout style is active.").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultCollapse === true).onChange(async (value) => {
+          this.plugin.settings.defaultCollapse = value;
           await this.plugin.saveSettings();
         }));
-        new Setting(containerEl).setName("Show inline title").setDesc("Display note title at the top of whole-note embeds (not applicable to section embeds or embeds with aliases)").addToggle((toggle) => toggle.setValue(this.plugin.settings.showInlineTitle).onChange(async (value) => {
-          this.plugin.settings.showInlineTitle = value;
+        this.addCssPresetSetting({
+          containerEl,
+          key: "embedHeight",
+          name: "Embed height (height)",
+          desc: "Default for {height}: fixed height for embeds.",
+          presets: [
+            ["auto", "Auto (fit content)"],
+            ["300px", "Compact (300px)"],
+            ["500px", "Normal (500px)"],
+            ["700px", "Large (700px)"]
+          ],
+          allowKeywords: ["auto"],
+          customName: "Custom height",
+          customDesc: "Enter a CSS height or bare pixel number (e.g., 450px, 450, 60vh)",
+          placeholder: "e.g., 450px, 60vh"
+        });
+        this.addCssPresetSetting({
+          containerEl,
+          key: "maxEmbedHeight",
+          name: "Maximum height (maxHeight)",
+          desc: "Default for {maxHeight}: maximum height before scrolling.",
+          presets: [
+            ["none", "None (no limit)"],
+            ["400px", "Compact (400px)"],
+            ["600px", "Normal (600px)"],
+            ["80vh", "Large (80vh)"]
+          ],
+          allowKeywords: ["none"],
+          customName: "Custom maximum height",
+          customDesc: "Enter a CSS height or bare pixel number (e.g., 550px, 550, 70vh)",
+          placeholder: "e.g., 550px, 70vh"
+        });
+        this.addCssPresetSetting({
+          containerEl,
+          key: "defaultWidth",
+          name: "Canvas edge label width (width)",
+          desc: "Default for {width}: box width for embeds inside markdown canvas edge labels.",
+          presets: [
+            ["400px", "Default (400px)"],
+            ["300px", "Compact (300px)"],
+            ["500px", "Wide (500px)"],
+            ["640px", "Extra wide (640px)"]
+          ],
+          allowKeywords: [],
+          customName: "Custom canvas edge label width",
+          customDesc: "Enter a CSS width or bare pixel number (e.g., 450px, 450, 30rem)",
+          placeholder: "e.g., 450px, 30rem"
+        });
+        this.addMarkerDefaultSetting(containerEl);
+        new Setting(containerEl).setName("List marker indent (marker-indent)").setDesc("Default for {marker-indent}: shift embedded list lines by N levels (e.g., -1, 0, 1).").addText((text) => {
+          var _a;
+          text.setPlaceholder("0 (e.g., -1, 1)").setValue(String((_a = this.plugin.settings.defaultMarkerIndent) != null ? _a : 0)).onChange(async (value) => {
+            const trimmed = value.trim();
+            if (/^[+-]?\d+$/.test(trimmed)) {
+              text.inputEl.removeClass("sync-setting-invalid");
+              this.plugin.settings.defaultMarkerIndent = parseInt(trimmed, 10);
+              await this.plugin.saveSettings();
+            } else {
+              text.inputEl.addClass("sync-setting-invalid");
+            }
+          });
+          text.inputEl.addEventListener("blur", async () => {
+            const trimmed = text.getValue().trim();
+            if (trimmed === "") {
+              text.setValue("0");
+              text.inputEl.removeClass("sync-setting-invalid");
+              if (this.plugin.settings.defaultMarkerIndent !== 0) {
+                this.plugin.settings.defaultMarkerIndent = 0;
+                await this.plugin.saveSettings();
+              }
+            } else if (!/^[+-]?\d+$/.test(trimmed)) {
+              text.inputEl.addClass("sync-setting-invalid");
+              new Notice2("Invalid marker indent. Enter a whole number like 0, 1, or -1.");
+            }
+          });
+        });
+        new Setting(containerEl).setName("Open notes in reading mode (readingMode)").setDesc("Default for {readingMode}: open notes containing sync embeds in reading mode, returning to live preview when you leave. Per-embed {readingMode:true/false} overrides this.").addToggle((toggle) => toggle.setValue(this.plugin.settings.openSyncNotesInReadingMode === true).onChange(async (value) => {
+          this.plugin.settings.openSyncNotesInReadingMode = value;
           await this.plugin.saveSettings();
         }));
+        new Setting(containerEl).setName("Sync markdown embeds inline (sync-embed)").setDesc("Default for {sync-embed}: render standard ![[Note]] embeds outside sync blocks as live sync embeds. Override per link with {sync-embed:false}.").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultSyncEmbed === true).onChange(async (value) => {
+          this.plugin.settings.defaultSyncEmbed = value;
+          await this.plugin.saveSettings();
+        }));
+        containerEl.createEl("h3", { text: "Appearance" });
+        this.addCssPresetSetting({
+          containerEl,
+          key: "gapBetweenEmbeds",
+          name: "Gap between embeds",
+          desc: "Spacing between multiple embeds in a sync block",
+          presets: [
+            ["8px", "Compact (8px)"],
+            ["16px", "Normal (16px)"],
+            ["24px", "Spacious (24px)"]
+          ],
+          allowKeywords: [],
+          customName: "Custom gap",
+          customDesc: "Enter a custom gap or bare pixel number (e.g., 20px, 20, 1.5rem)",
+          placeholder: "e.g., 20px, 1.5rem"
+        });
         new Setting(containerEl).setName("Show focus highlight").setDesc("Highlight the focused embed with an outline").addToggle((toggle) => toggle.setValue(this.plugin.settings.showFocusHighlight).onChange(async (value) => {
           this.plugin.settings.showFocusHighlight = value;
           await this.plugin.saveSettings();
@@ -2129,8 +3226,9 @@ var require_settings = __commonJS({
           this.plugin.settings.hideLinkedMentions = value;
           await this.plugin.saveSettings();
         }));
-        new Setting(containerEl).setName("Open notes in reading mode").setDesc("Open notes that contain sync embeds in reading mode, returning to live preview when you leave. Per-embed {readingMode:true/false} overrides this.").addToggle((toggle) => toggle.setValue(this.plugin.settings.openSyncNotesInReadingMode).onChange(async (value) => {
-          this.plugin.settings.openSyncNotesInReadingMode = value;
+        containerEl.createEl("h3", { text: "Behavior" });
+        new Setting(containerEl).setName("Collapse properties by default").setDesc("Hide frontmatter/properties in embeds by default").addToggle((toggle) => toggle.setValue(this.plugin.settings.collapsePropertiesByDefault).onChange(async (value) => {
+          this.plugin.settings.collapsePropertiesByDefault = value;
           await this.plugin.saveSettings();
         }));
         new Setting(containerEl).setName("Update links on rename").setDesc("Rewrite embed links inside sync blocks when a note or folder is renamed or moved. Obsidian does not do this on its own, because links inside code blocks are not indexed.").addToggle((toggle) => toggle.setValue(this.plugin.settings.updateLinksOnRename !== false).onChange(async (value) => {
@@ -2187,20 +3285,23 @@ var require_settings = __commonJS({
             </ul>
 
             <p><strong>Per-Embed Custom Options:</strong></p>
+            <p><em>Defaults for all flags can be configured under <strong>Default Embed Flags</strong> above. Any option inside <code>{...}</code> overrides the default for that embed.</em></p>
             <ul>
                 <li><code>![[Note|Alias{height:500px}]]</code> - Custom height for this embed</li>
                 <li><code>![[Note|Alias{maxHeight:600px}]]</code> - Custom max height</li>
-                <li><code>![[Note|Alias{title:false}]]</code> - Hide title for this embed</li>
+                <li><code>![[Note|Alias{title:false}]]</code> - Show or hide title for this embed (<code>true</code> / <code>false</code>)</li>
                 <li><code>![[Note|Alias{collapse:true}]]</code> - Start embed in collapsed state (requires callout style)</li>
-                <li><code>![[Note|Alias{callout:true}]]</code> - Force callout style for this embed</li>
+                <li><code>![[Note|Alias{callout:true}]]</code> - Render as callout for this embed (<code>true</code> / <code>false</code>)</li>
                 <li><code>![[Note|Alias{height:400px,title:false}]]</code> - Multiple options</li>
-                <li><code>![[Note{box:false}]]</code> - Drop the bounding box, keep the padding</li>
+                <li><code>![[Note{box:false}]]</code> - Show or drop the bounding box while keeping padding (<code>true</code> / <code>false</code>)</li>
                 <li><code>![[Note{readingMode:true}]]</code> - Open the host note in reading mode;
                     it returns to live preview when you leave. If embeds disagree,
                     <code>true</code> wins over <code>false</code></li>
                 <li><code>![[Note#Header{seamless:true}]]</code> - Dissolve the block entirely, so the
-                    embedded text sits in the note as if it were typed there (also hides the title
-                    unless you add <code>title:true</code>)</li>
+                    embedded text sits in the note as if it were typed there (defaults to
+                    <code>true</code>; use <code>seamless:false</code> to show the container, and
+                    <code>title:true</code> to show a title while seamless)</li>
+                <li><code>![[Note{sync-embed:true}]]</code> / <code>![[Note{sync-embed:false}]]</code> - Force inline sync rendering on or off outside a sync block</li>
             </ul>
             <p><em>Note: Options go inside curly braces before the closing ]]. An alias is optional \u2014
             <code>![[Note#Header{seamless:true,marker:1.}]]</code> works too. <code>box</code> and
@@ -2212,12 +3313,13 @@ var require_settings = __commonJS({
                 <li><code>![[Note#^blockid{marker:1.}]]</code> - Replace the item's bullet with the literal text <code>1.</code></li>
                 <li><code>![[Note#^blockid{marker:-}]]</code> - Replace it with a normal bullet</li>
                 <li><code>![[Note#^blockid{marker:false}]]</code> - Strip the bullet entirely</li>
+                <li><code>![[Note#^blockid{marker:true}]]</code> - Keep the source marker (overrides a default marker setting)</li>
                 <li><code>![[Note#^blockid{marker-indent:-1}]]</code> - Re-nest every list line one
                     level out; <code>marker-indent:1</code> nests them one level in. Lines already at
                     the top level stay there, so an over-negative value just flattens the list. Does
                     nothing on an embed with no list markers in it</li>
-                <li><code>![[Note#^blockid{block-ids:false}]]</code> - Hide the trailing
-                    <code>^blockid</code> tags in the embed</li>
+                <li><code>![[Note#^blockid{block-ids:true}]]</code> / <code>{block-ids:false}</code> - Show or hide the trailing
+                    <code>^blockid</code> tags in the embed (hidden by default)</li>
             </ul>
             <p><em>Note: marker options restyle every list line in the embed, so they suit
             single-item block embeds rather than sections containing whole lists.</em></p>
@@ -2278,43 +3380,109 @@ var require_settings = __commonJS({
         containerEl.createEl("h3", { text: "Reset" });
         new Setting(containerEl).setName("Reset to defaults").setDesc("Reset all settings to their default values").addButton((button) => button.setButtonText("Reset").setWarning().onClick(async () => {
           if (confirm("Are you sure you want to reset all settings to defaults?")) {
-            Object.assign(this.plugin.settings, this.plugin.DEFAULT_SETTINGS);
+            Object.assign(this.plugin.settings, { ...this.plugin.DEFAULT_SETTINGS });
+            this.customFields.clear();
             await this.plugin.saveSettings();
             this.display();
             new Notice2("Settings reset to defaults");
           }
         }));
       }
-      // Helper methods for presets
-      getHeightPreset() {
-        const value = this.plugin.settings.embedHeight;
-        if (["auto", "300px", "500px", "700px"].includes(value)) {
-          return value;
+      addCssPresetSetting({
+        containerEl,
+        key,
+        name,
+        desc,
+        presets,
+        allowKeywords = [],
+        customName,
+        customDesc,
+        placeholder
+      }) {
+        const rawValue = this.plugin.settings[key];
+        const presetValues = presets.map(([value]) => value);
+        const isCustom = this.customFields.has(key) || !presetValues.includes(rawValue);
+        new Setting(containerEl).setName(name).setDesc(desc).addDropdown((dropdown) => {
+          for (const [value, label] of presets) {
+            dropdown.addOption(value, label);
+          }
+          dropdown.addOption("custom", "Custom");
+          dropdown.setValue(isCustom ? "custom" : rawValue).onChange(async (value) => {
+            if (value !== "custom") {
+              this.customFields.delete(key);
+              this.plugin.settings[key] = value;
+              await this.plugin.saveSettings();
+            } else {
+              this.customFields.add(key);
+            }
+            this.display();
+          });
+        });
+        if (isCustom) {
+          new Setting(containerEl).setName(customName).setDesc(customDesc).addText((text) => {
+            text.setPlaceholder(placeholder).setValue(String(rawValue != null ? rawValue : "")).onChange(async (value) => {
+              const normalized = this.normalizeCssValue(value, allowKeywords);
+              const valid = normalized !== null;
+              text.inputEl.toggleClass("sync-setting-invalid", !valid);
+              if (valid) {
+                this.plugin.settings[key] = normalized;
+                await this.plugin.saveSettings();
+              }
+            });
+            text.inputEl.addEventListener("blur", () => {
+              const raw = text.getValue();
+              const normalized = this.normalizeCssValue(raw, allowKeywords);
+              if (normalized === null) {
+                text.inputEl.addClass("sync-setting-invalid");
+                const keywordHint = allowKeywords.length > 0 ? `, or ${allowKeywords.map((k) => `"${k}"`).join("/")}` : "";
+                new Notice2(`Invalid CSS value. Use units like px, em, rem, vh, vw, %, a bare pixel number${keywordHint}.`);
+              } else {
+                text.inputEl.removeClass("sync-setting-invalid");
+                if (normalized !== raw.trim()) {
+                  text.setValue(normalized);
+                }
+              }
+            });
+          });
         }
-        return "custom";
       }
-      getMaxHeightPreset() {
-        const value = this.plugin.settings.maxEmbedHeight;
-        if (["none", "400px", "600px", "80vh"].includes(value)) {
-          return value;
+      addMarkerDefaultSetting(containerEl) {
+        const raw = this.plugin.settings.defaultMarker;
+        const normalized = raw === false ? "none" : raw === true || raw === void 0 ? "" : String(raw);
+        const presetValues = ["", "none", "-"];
+        const isCustom = this.customFields.has("defaultMarker") || !presetValues.includes(normalized);
+        new Setting(containerEl).setName("List marker (marker)").setDesc("Default for {marker}: control how list item bullets/numbers display in embeds. Override with {marker:true} to keep source markers.").addDropdown((dropdown) => dropdown.addOption("", "Keep source marker").addOption("none", "Hide marker").addOption("-", "Standard bullet").addOption("custom", "Custom text").setValue(isCustom ? "custom" : normalized).onChange(async (value) => {
+          if (value !== "custom") {
+            this.customFields.delete("defaultMarker");
+            this.plugin.settings.defaultMarker = value;
+            await this.plugin.saveSettings();
+          } else {
+            this.customFields.add("defaultMarker");
+            if (presetValues.includes(normalized)) {
+              this.plugin.settings.defaultMarker = "";
+              await this.plugin.saveSettings();
+            }
+          }
+          this.display();
+        }));
+        if (isCustom) {
+          new Setting(containerEl).setName("Custom list marker text").setDesc("Literal marker text to display before list items (e.g., 1., *, \u2022). Leave blank to keep source markers.").addText((text) => text.setPlaceholder("e.g., 1., *, \u2022").setValue(presetValues.includes(normalized) ? "" : normalized).onChange(async (value) => {
+            this.plugin.settings.defaultMarker = value.trim();
+            await this.plugin.saveSettings();
+          }));
         }
-        return "custom";
       }
-      getGapPreset() {
-        const value = this.plugin.settings.gapBetweenEmbeds;
-        if (["8px", "16px", "24px"].includes(value)) {
-          return value;
-        }
-        return "custom";
+      normalizeCssValue(value, allowKeywords = []) {
+        if (value === void 0 || value === null) return null;
+        const trimmed = String(value).trim();
+        if (!trimmed) return null;
+        if (allowKeywords.includes(trimmed)) return trimmed;
+        if (/^\d+(\.\d+)?$/.test(trimmed)) return toCssLength(trimmed);
+        if (/^\d+(\.\d+)?(px|em|rem|vh|vw|%)$/.test(trimmed)) return trimmed;
+        return null;
       }
       validateCSSValue(value) {
-        if (!value || value.trim() === "") return false;
-        const validPattern = /^(auto|none|\d+(\.\d+)?(px|em|rem|vh|vw|%))$/;
-        const isValid = validPattern.test(value.trim());
-        if (!isValid) {
-          new Notice2('Invalid CSS value. Use units like: px, em, rem, vh, vw, %, or "auto"/"none"');
-        }
-        return isValid;
+        return this.normalizeCssValue(value, ["auto", "none"]) !== null;
       }
     };
     module2.exports = SyncEmbedsSettingTab2;
@@ -2354,9 +3522,9 @@ var require_promote_titles = __commonJS({
     }
     function headingTextFor(line, app, sourcePath) {
       var _a;
-      const inner = line.replace(/\{[^}]+\}\]\]$/, "]]").match(/!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/);
+      const inner = line.replace(/\{[^}]+\}\]\]$/, "]]").match(/!\[\[([^\]|]+?)(?:\\?\|([^\]]*))?\]\]/);
       if (!inner) return null;
-      const alias = (_a = inner[2]) == null ? void 0 : _a.trim();
+      const alias = (_a = inner[2]) == null ? void 0 : _a.replace(/\\\|/g, "|").trim();
       if (alias) return alias;
       const linkPath = inner[1].split("|")[0].trim();
       const notePath = linkPath.split("#")[0] || sourcePath;
@@ -2434,14 +3602,23 @@ var EmbedManager = require_embed_manager();
 var CommandInterceptor = require_command_interceptor();
 var ReadingModeController = require_reading_mode();
 var LinkUpdater = require_link_updater();
+var InlineEmbeds = require_inline_embeds();
 var SyncEmbedsSettingTab = require_settings();
 var { promoteTitles } = require_promote_titles();
 var DEFAULT_SETTINGS = {
   embedHeight: "auto",
   maxEmbedHeight: "none",
+  defaultWidth: "400px",
   collapsePropertiesByDefault: true,
   showInlineTitle: true,
   renderAsCallout: false,
+  defaultCollapse: false,
+  defaultBox: true,
+  defaultSeamless: true,
+  defaultBlockIds: false,
+  defaultMarker: "",
+  defaultMarkerIndent: 0,
+  defaultSyncEmbed: false,
   enableCommandInterception: true,
   gapBetweenEmbeds: "16px",
   lazyLoadThreshold: "100px",
@@ -2456,14 +3633,18 @@ var DEFAULT_SETTINGS = {
 module.exports = class SyncEmbedPlugin extends Plugin {
   constructor(app, manifest) {
     super(app, manifest);
-    this.settings = DEFAULT_SETTINGS;
+    this.settings = { ...DEFAULT_SETTINGS };
     this.DEFAULT_SETTINGS = DEFAULT_SETTINGS;
     this.embedManager = null;
     this.commandInterceptor = null;
     this.readingMode = null;
     this.linkUpdater = null;
+    this.inlineEmbeds = null;
     this.currentFocusedEmbed = null;
     this.uninstallers = [];
+    this._rerenderTimer = null;
+    this._lastDefaultSyncEmbed = false;
+    this._lastReadingModeDefault = false;
   }
   async onload() {
     await this.loadSettings();
@@ -2486,6 +3667,14 @@ module.exports = class SyncEmbedPlugin extends Plugin {
 ![[${noteName}]]
 \`\`\``;
         editor.replaceSelection(textToInsert);
+      }
+    });
+    this.addCommand({
+      id: "insert-inline-synced-embed",
+      name: "Insert inline synced embed",
+      editorCallback: (editor) => {
+        const noteName = editor.getSelection() || "Note Name";
+        editor.replaceSelection(`![[${noteName}{sync-embed:true}]]`);
       }
     });
     this.addCommand({
@@ -2539,6 +3728,8 @@ module.exports = class SyncEmbedPlugin extends Plugin {
     this.registerMarkdownCodeBlockProcessor("sync", (source, el, ctx) => {
       this.embedManager.processSyncBlock(source, el, ctx);
     });
+    this.inlineEmbeds = new InlineEmbeds(this);
+    this.inlineEmbeds.register();
     this.registerDomEvent(document, "focusin", this.trackFocus.bind(this));
     this.registerDomEvent(document, "focusout", this.trackFocusLoss.bind(this));
     this.addSettingTab(new SyncEmbedsSettingTab(this.app, this));
@@ -2548,6 +3739,10 @@ module.exports = class SyncEmbedPlugin extends Plugin {
   }
   onunload() {
     this.log("Unloading Sync Embeds plugin");
+    if (this._rerenderTimer) {
+      clearTimeout(this._rerenderTimer);
+      this._rerenderTimer = null;
+    }
     this.uninstallers.forEach((uninstall) => uninstall());
     this.uninstallers = [];
     if (this.embedManager) {
@@ -2740,12 +3935,40 @@ module.exports = class SyncEmbedPlugin extends Plugin {
   // Settings management
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this._lastDefaultSyncEmbed = this.settings.defaultSyncEmbed === true;
+    this._lastReadingModeDefault = this.settings.openSyncNotesInReadingMode === true;
   }
   async saveSettings() {
+    var _a, _b;
     await this.saveData(this.settings);
     this.refreshAllEmbeds();
     this.updateFocusHighlight();
     this.updateLinkedMentions();
+    const nextSyncEmbed = this.settings.defaultSyncEmbed === true;
+    if (nextSyncEmbed !== this._lastDefaultSyncEmbed) {
+      this._lastDefaultSyncEmbed = nextSyncEmbed;
+      (_a = this.inlineEmbeds) == null ? void 0 : _a.refreshLivePreview();
+      this.schedulePreviewRerender();
+    }
+    const nextReadingMode = this.settings.openSyncNotesInReadingMode === true;
+    if (nextReadingMode !== this._lastReadingModeDefault) {
+      this._lastReadingModeDefault = nextReadingMode;
+      (_b = this.readingMode) == null ? void 0 : _b.reconcile();
+    }
+  }
+  schedulePreviewRerender() {
+    if (this._rerenderTimer) clearTimeout(this._rerenderTimer);
+    this._rerenderTimer = setTimeout(() => {
+      var _a, _b, _c;
+      this._rerenderTimer = null;
+      (_c = (_b = (_a = this.app) == null ? void 0 : _a.workspace) == null ? void 0 : _b.iterateAllLeaves) == null ? void 0 : _c.call(_b, (leaf) => {
+        var _a2, _b2;
+        const view = leaf.view;
+        if (view instanceof MarkdownView && ((_a2 = view.getMode) == null ? void 0 : _a2.call(view)) === "preview") {
+          (_b2 = view.previewMode) == null ? void 0 : _b2.rerender(true);
+        }
+      });
+    }, 250);
   }
   updateFocusHighlight() {
     if (this.settings.showFocusHighlight) {
@@ -2762,11 +3985,8 @@ module.exports = class SyncEmbedPlugin extends Plugin {
     }
   }
   refreshAllEmbeds() {
-    document.querySelectorAll(".sync-container").forEach((container) => {
-      container.style.setProperty("--sync-embed-height", this.settings.embedHeight);
-      container.style.setProperty("--sync-max-height", this.settings.maxEmbedHeight);
-      container.style.setProperty("--sync-gap", this.settings.gapBetweenEmbeds);
-    });
+    var _a;
+    (_a = this.embedManager) == null ? void 0 : _a.refreshAllEmbeds();
     this.log("Refreshed all embeds with new settings");
   }
   // Debug logging

@@ -45,7 +45,7 @@
   padding-top: 0 !important;
 }
 
-.sync-embed.sync-seamless .sync-embed-header {
+.sync-embed.sync-seamless .sync-embed-header:not(.is-sticky) {
   padding: 0 !important;
 }
 
@@ -485,8 +485,8 @@
 
 .sync-embed-error {
   padding: 12px 16px;
-  background: var(--background-modifier-error);
-  border: 1px solid var(--background-modifier-border);
+  background: rgba(var(--color-red-rgb, 251, 70, 76), 0.14);
+  border: 1px solid var(--background-modifier-error);
   border-radius: 4px;
   color: var(--text-error);
   margin: 4px 0;
@@ -676,4 +676,84 @@ body.sync-embeds-hide-linked-mentions .sync-embed .embedded-backlinks {
   .metadata-container.is-collapsed .metadata-content {
     display: block;
   }
+}
+/* === INLINE SYNC LINKS ([[Note{sync-embed:true}]] outside a sync block) === */
+.sync-inline-host {
+  display: block;
+  white-space: normal;
+}
+
+/* Inside a Live Preview line the widget sits inline in the text flow. */
+.cm-line > .sync-inline-host,
+.cm-line .sync-inline-host {
+  display: block;
+  cursor: auto;
+}
+
+/* === TABLE CELLS (td / th in Live Preview & Reading View) === */
+.sync-table-host {
+  display: block;
+  white-space: normal;
+  text-align: start;
+  cursor: auto;
+}
+
+.sync-table-host > .sync-container {
+  margin: 0;
+}
+
+.sync-table-host .sync-embed-loading {
+  min-height: 1.5em;
+}
+
+.sync-table-host .sync-embed-placeholder {
+  padding: 4px 8px;
+}
+
+.sync-table-host .sync-embed .cm-content {
+  font-weight: var(--font-normal, normal);
+}
+
+/* === CANVAS EDGE LABELS ({width:n,height:m}) === */
+/* The host carries the requested size; the label box shrinks to fit it. */
+.canvas-path-label.sync-edge-label,
+.canvas-path-label.sync-edge-label.ac-markdown-label.ac-markdown-label-block {
+  width: fit-content;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+  text-align: left;
+}
+
+.sync-edge-host {
+  overflow: auto;
+  box-sizing: border-box;
+  max-width: none;
+  font-size: var(--font-text-size);
+  user-select: text;
+  cursor: auto;
+}
+
+.sync-edge-host > .sync-container {
+  margin: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
+/* === SETTINGS & INLINE OPT-OUT === */
+.sync-settings-section-desc {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin-top: -6px;
+  margin-bottom: 12px;
+}
+
+input.sync-setting-invalid {
+  border-color: var(--text-error) !important;
+  box-shadow: 0 0 0 1px var(--text-error) !important;
+}
+
+.sync-embed-optout {
+  display: block;
 }

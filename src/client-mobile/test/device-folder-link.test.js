@@ -274,7 +274,7 @@ test('buildDeviceFolderUrl round-trips through parseDeviceFolderLink for all pat
 
 // ── /vault/<folder-location>: parseVaultFolderLink & buildVaultFolderUrl ───
 
-test('buildVaultFolderUrl emits /vault/<drive>/<path>, /vault/unc/..., and POSIX paths without vault hash', () => {
+test('buildVaultFolderUrl emits /vault/<drive>/<path>, /vault/unc/..., and uses /.obsidian/ delimiter for notes', () => {
   assert.equal(
     df.buildVaultFolderUrl('C:\\Users\\alice\\Downloads\\testvault'),
     '/vault/C/Users/alice/Downloads/testvault'
@@ -288,20 +288,27 @@ test('buildVaultFolderUrl emits /vault/<drive>/<path>, /vault/unc/..., and POSIX
     '/vault/unc/fileserver/common/docs'
   );
   assert.equal(
-    df.buildVaultFolderUrl('\\\\fileserver\\vaults\\Team Notes', 'Docs/Getting Started'),
-    '/vault/unc/fileserver/vaults/Team%20Notes?note=Docs/Getting%20Started'
+    df.buildVaultFolderUrl(
+      '\\\\fileserver\\common\\docs',
+      'project-alpha/stage-1/sprint-01/notes/edges.md'
+    ),
+    '/vault/unc/fileserver/common/docs/.obsidian/project-alpha/stage-1/sprint-01/notes/edges.md'
   );
   assert.equal(
-    df.buildVaultFolderUrl('C:\\Users\\alice\\My Vault', 'Welcome'),
-    '/vault/C/Users/alice/My%20Vault?note=Welcome'
+    df.buildVaultFolderUrl('\\\\fileserver\\vaults\\Team Notes', 'Docs/Getting Started.md'),
+    '/vault/unc/fileserver/vaults/Team%20Notes/.obsidian/Docs/Getting%20Started.md'
   );
   assert.equal(
-    df.buildVaultFolderUrl('/Users/alice/My Vault'),
-    '/vault/Users/alice/My%20Vault'
+    df.buildVaultFolderUrl('C:\\Users\\alice\\My Vault', 'Welcome.md'),
+    '/vault/C/Users/alice/My%20Vault/.obsidian/Welcome.md'
   );
   assert.equal(
-    df.buildVaultFolderUrl('/unc/foo/bar', 'Index'),
-    '/vault?path=%2Func%2Ffoo%2Fbar&note=Index'
+    df.buildVaultFolderUrl('/Users/alice/My Vault', 'Q&A/C++ Notes.md'),
+    '/vault/Users/alice/My%20Vault/.obsidian/Q%26A/C%2B%2B%20Notes.md'
+  );
+  assert.equal(
+    df.buildVaultFolderUrl('/unc/foo/bar', 'Index.md'),
+    '/vault?path=%2Func%2Ffoo%2Fbar&note=Index.md'
   );
   assert.equal(
     df.buildVaultFolderUrl('/c/foo/bar'),
@@ -365,12 +372,46 @@ test('parseVaultFolderLink leaves vault hash IDs and known vault IDs on /vault/<
   assert.equal(df.parseVaultFolderLink('/vault/myvault/Notes/Welcome', '', opts), null);
 });
 
+test('parseVaultFolderLink splits /.obsidian/ (and raw /.obsidian/../) into vault root + target note', () => {
+  const uncWithMarker = df.parseVaultFolderLink(
+    '/vault/unc/fileserver/common/docs/.obsidian/project-alpha/stage-1/sprint-01/notes/edges.md',
+    ''
+  );
+  assert.equal(uncWithMarker.kind, 'unc');
+  assert.equal(uncWithMarker.displayPath, '\\\\fileserver\\common\\docs');
+  assert.equal(uncWithMarker.normalizedPath, '\\\\fileserver\\common\\docs');
+  assert.equal(uncWithMarker.name, 'docs');
+  assert.equal(uncWithMarker.note, 'project-alpha/stage-1/sprint-01/notes/edges.md');
+
+  // Raw /.obsidian/../ form (if passed directly without browser dot-segment collapse)
+  const uncWithDotDot = df.parseVaultFolderLink(
+    '/vault/unc/fileserver/common/docs/.obsidian/../project-alpha/stage-1/sprint-01/notes/edges.md',
+    ''
+  );
+  assert.deepEqual(uncWithDotDot, uncWithMarker);
+
+  // Windows path with /.obsidian/
+  const winWithMarker = df.parseVaultFolderLink(
+    '/vault/C/Users/alice/Downloads/testvault/.obsidian/Notes/Welcome.md',
+    ''
+  );
+  assert.equal(winWithMarker.kind, 'windows');
+  assert.equal(winWithMarker.displayPath, 'C:\\Users\\alice\\Downloads\\testvault');
+  assert.equal(winWithMarker.note, 'Notes/Welcome.md');
+
+  // Reject additional .. traversal after /.obsidian/..
+  assert.equal(
+    df.parseVaultFolderLink('/vault/unc/fileserver/common/docs/.obsidian/../../secret.md', ''),
+    null
+  );
+});
+
 test('buildVaultFolderUrl round-trips through parseVaultFolderLink for all path kinds', () => {
   const cases = [
-    { path: 'C:\\Users\\alice\\Downloads\\testvault', note: 'Welcome' },
-    { path: '\\\\fileserver\\common\\docs', note: 'Docs/Team Guide' },
-    { path: '/Users/alice/My Vault', note: 'Q&A/C++ Notes' },
-    { path: '/unc/foo/bar', note: 'Sub/Note 1' },
+    { path: 'C:\\Users\\alice\\Downloads\\testvault', note: 'Welcome.md' },
+    { path: '\\\\fileserver\\common\\docs', note: 'Docs/Team Guide.md' },
+    { path: '/Users/alice/My Vault', note: 'Q&A/C++ Notes.md' },
+    { path: '/unc/foo/bar', note: 'Sub/Note 1.md' },
     { path: '/c/foo/bar', note: '' },
   ];
 
@@ -385,4 +426,29 @@ test('buildVaultFolderUrl round-trips through parseVaultFolderLink for all path 
     assert.equal(parsed.normalizedPath, df.normalizeDevicePath(c.path));
     assert.equal(parsed.note, c.note);
   }
+});
+
+test('splitPickedVaultPath splits a deep document link at the picked vault folder', () => {
+  const uncLink = df.parseVaultFolderLink(
+    '/vault/unc/fileserver/common/docs/project-alpha/stage-1/notes/edges.md',
+    ''
+  );
+  assert.deepEqual(df.splitPickedVaultPath(uncLink, 'docs'), {
+    devicePath: '\\\\fileserver\\common\\docs',
+    note: 'project-alpha/stage-1/notes/edges.md',
+  });
+  assert.deepEqual(df.splitPickedVaultPath(uncLink, 'DOCS'), {
+    devicePath: '\\\\fileserver\\common\\docs',
+    note: 'project-alpha/stage-1/notes/edges.md',
+  });
+  assert.deepEqual(df.splitPickedVaultPath(uncLink, 'other-name'), {
+    devicePath: '\\\\fileserver\\common\\docs\\project-alpha\\stage-1\\notes\\edges.md',
+    note: '',
+  });
+
+  const winLink = df.parseVaultFolderLink('/vault/C/Users/alice/testvault/Notes/Welcome.md', '');
+  assert.deepEqual(df.splitPickedVaultPath(winLink, 'testvault'), {
+    devicePath: 'C:\\Users\\alice\\testvault',
+    note: 'Notes/Welcome.md',
+  });
 });

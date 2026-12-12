@@ -283,6 +283,38 @@
     return /^[0-9a-f]{16}$/i.test(seg) || seg === '0000demo0000demo';
   }
 
+  // Splits `decodedSegs` on a `.obsidian` vault-root marker segment:
+  //   /vault/unc/server/share/docs/.obsidian/sub/note.md
+  //   /vault/unc/server/share/docs/.obsidian/../sub/note.md  (raw text form)
+  // Everything before `.obsidian` is the vault root folder; everything after
+  // `.obsidian` (skipping a single optional `..`) is the note path inside that
+  // vault. Returns null if the note portion contains unsafe `..` traversal.
+  function splitObsidianMarker(decodedSegs) {
+    var markerIdx = -1;
+    for (var i = 0; i < decodedSegs.length; i++) {
+      if (decodedSegs[i] === '.obsidian') {
+        markerIdx = i;
+        break;
+      }
+    }
+    if (markerIdx === -1) {
+      return { vaultSegs: decodedSegs, markerNote: '' };
+    }
+    var vaultSegs = decodedSegs.slice(0, markerIdx);
+    var after = decodedSegs.slice(markerIdx + 1);
+    if (after.length && after[0] === '..') {
+      after = after.slice(1);
+    }
+    var cleanNote = [];
+    for (var j = 0; j < after.length; j++) {
+      var seg = after[j];
+      if (!seg || seg === '.') continue;
+      if (seg === '..') return null;
+      cleanNote.push(seg);
+    }
+    return { vaultSegs: vaultSegs, markerNote: cleanNote.join('/') };
+  }
+
   function parseVaultFolderLink(pathname, search, opts) {
     if (!isVaultRoute(pathname)) return null;
 
@@ -346,6 +378,15 @@
     }
     if (!decodedSegs.length) return null;
 
+    var markerSplit = splitObsidianMarker(decodedSegs);
+    if (!markerSplit) return null;
+    decodedSegs = markerSplit.vaultSegs;
+    if (!decodedSegs.length) return null;
+    if (markerSplit.markerNote) {
+      note = markerSplit.markerNote;
+      encodedNote = encodeNotePath(note);
+    }
+
     var firstSeg = decodedSegs[0];
     var decodedJoined = decodedSegs.join('/');
 
@@ -378,45 +419,110 @@
     var p = parseDevicePath(devicePath);
     if (!p) return null;
 
-    var url;
+    var noteSegs = [];
+    if (note) {
+      var rawNoteParts = String(note).split(/[\\/]+/);
+      for (var n = 0; n < rawNoteParts.length; n++) {
+        var seg = rawNoteParts[n];
+        if (!seg || seg === '.') continue;
+        if (seg === '..') return null;
+        noteSegs.push(seg);
+      }
+    }
+
     if (p.kind === 'unc') {
       var uncParts = [];
       for (var i = 0; i < p.segments.length; i++) {
         uncParts.push(encodeURIComponent(p.segments[i]));
       }
-      url = VAULT_PREFIX + '/unc/' + uncParts.join('/');
-    } else if (p.kind === 'windows') {
+      if (noteSegs.length) {
+        uncParts.push('.obsidian');
+        for (var u = 0; u < noteSegs.length; u++) {
+          uncParts.push(encodeURIComponent(noteSegs[u]));
+        }
+      }
+      return VAULT_PREFIX + '/unc/' + uncParts.join('/');
+    }
+
+    if (p.kind === 'windows') {
       var driveLetter = p.segments[0].replace(/:$/, '');
       var winParts = [];
       for (var j = 1; j < p.segments.length; j++) {
         winParts.push(encodeURIComponent(p.segments[j]));
       }
-      url = VAULT_PREFIX + '/' + driveLetter + (winParts.length ? '/' + winParts.join('/') : '');
-    } else {
-      // POSIX paths whose first segment would collide with UNC, a Windows drive
-      // letter, a vault hash, or a single-segment vault ID use /vault?path= so
-      // they round-trip unambiguously as POSIX.
-      if (p.segments.length < 2 ||
-          /^unc$/i.test(p.segments[0]) ||
-          /^[A-Za-z]:?$/.test(p.segments[0]) ||
-          looksLikeVaultHashId(p.segments[0])) {
-        url = VAULT_PREFIX + '?path=' + encodeURIComponent(p.displayPath);
-      } else {
-        var posixParts = [];
-        for (var k = 0; k < p.segments.length; k++) {
-          posixParts.push(encodeURIComponent(p.segments[k]));
+      if (noteSegs.length) {
+        winParts.push('.obsidian');
+        for (var w = 0; w < noteSegs.length; w++) {
+          winParts.push(encodeURIComponent(noteSegs[w]));
         }
-        url = VAULT_PREFIX + '/' + posixParts.join('/');
       }
+      return VAULT_PREFIX + '/' + driveLetter + (winParts.length ? '/' + winParts.join('/') : '');
     }
 
-    if (note) {
-      var encNote = encodeNotePath(note);
-      if (encNote) {
-        url += (url.indexOf('?') === -1 ? '?note=' : '&note=') + encNote;
+    // POSIX paths whose first segment would collide with UNC, a Windows drive
+    // letter, a vault hash, or a single-segment vault ID use /vault?path= so
+    // they round-trip unambiguously as POSIX.
+    if (p.segments.length < 2 ||
+        /^unc$/i.test(p.segments[0]) ||
+        /^[A-Za-z]:?$/.test(p.segments[0]) ||
+        looksLikeVaultHashId(p.segments[0])) {
+      var qUrl = VAULT_PREFIX + '?path=' + encodeURIComponent(p.displayPath);
+      if (noteSegs.length) {
+        var encNote = encodeNotePath(noteSegs.join('/'));
+        if (encNote) qUrl += '&note=' + encNote;
+      }
+      return qUrl;
+    }
+
+    var posixParts = [];
+    for (var k = 0; k < p.segments.length; k++) {
+      posixParts.push(encodeURIComponent(p.segments[k]));
+    }
+    if (noteSegs.length) {
+      posixParts.push('.obsidian');
+      for (var x = 0; x < noteSegs.length; x++) {
+        posixParts.push(encodeURIComponent(noteSegs[x]));
       }
     }
-    return url;
+    return VAULT_PREFIX + '/' + posixParts.join('/');
+  }
+
+  // Given a parsed folder/file link (e.g. \\server\share\docs\sub\note.md) and
+  // the directory name the user picked (e.g. "docs"), find the deepest matching
+  // segment in `link.segments` so we register `\\server\share\docs` as the
+  // vault's devicePath and open `sub/note.md` as the target note.
+  function splitPickedVaultPath(link, pickedDirName) {
+    if (!link || !link.segments || !link.segments.length) {
+      return { devicePath: link ? link.displayPath : null, note: (link && link.note) || '' };
+    }
+    var dirName = String(pickedDirName || '').trim();
+    if (!dirName) {
+      return { devicePath: link.displayPath, note: link.note || '' };
+    }
+    var caseInsensitive = link.kind === 'windows' || link.kind === 'unc';
+    var minIdx = link.kind === 'unc' ? 1 : (link.kind === 'windows' ? 1 : 0);
+    var matchIdx = -1;
+    for (var i = link.segments.length - 1; i >= minIdx; i--) {
+      var seg = link.segments[i];
+      if (caseInsensitive ? (seg.toLowerCase() === dirName.toLowerCase()) : (seg === dirName)) {
+        matchIdx = i;
+        break;
+      }
+    }
+    if (matchIdx === -1 || matchIdx === link.segments.length - 1) {
+      return { devicePath: link.displayPath, note: link.note || '' };
+    }
+    var vaultSegs = link.segments.slice(0, matchIdx + 1);
+    var remainder = link.segments.slice(matchIdx + 1).join('/');
+    var vaultPath;
+    if (link.kind === 'unc') {
+      vaultPath = '\\\\' + vaultSegs.join('\\');
+    } else if (link.kind === 'windows') {
+      vaultPath = vaultSegs[0] + '\\' + vaultSegs.slice(1).join('\\');
+    } else {
+      vaultPath = '/' + vaultSegs.join('/');
+    }
+    return { devicePath: vaultPath, note: remainder || link.note || '' };
   }
 
   var api = {
@@ -428,6 +534,7 @@
     extractVaultName: extractVaultName,
     buildDeviceFolderUrl: buildDeviceFolderUrl,
     buildVaultFolderUrl: buildVaultFolderUrl,
+    splitPickedVaultPath: splitPickedVaultPath,
     encodeNotePath: encodeNotePath,
   };
 

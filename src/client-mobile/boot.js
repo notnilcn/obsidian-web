@@ -61,17 +61,37 @@ const MOBILE_SCRIPTS = [
     return false;
   }
 
-  // '/vault/<folder-location>[?note=<note>]' — local folder or UNC network
-  // drive vault URL (e.g. /vault/C/Users/alice/vault or /vault/unc/server/share/docs).
+  // '/vault/<folder-location>[/<note-path>]' — local folder or UNC network
+  // drive vault URL (e.g. /vault/C/Users/alice/vault or
+  // /vault/unc/server/share/docs/sub/note.md).
+  // Resolves against the longest matching registered vault `devicePath` so
+  // shared document links open inside whichever parent folder the recipient
+  // granted access to, regardless of their local vault hash.
   var __owVaultFolderLink = window.__owDeviceFolderLink &&
     typeof window.__owDeviceFolderLink.parseVaultFolderLink === 'function'
     ? window.__owDeviceFolderLink.parseVaultFolderLink(__owPath, location.search, {
         isKnownVaultId: isKnownVaultId,
       })
     : null;
-  var __owExistingFolderVault = (__owVaultFolderLink && window.__owLocalVaults)
-    ? window.__owLocalVaults.findByDevicePath(__owVaultFolderLink.normalizedPath)
+  var __owFolderPrefixMatch = (__owVaultFolderLink && window.__owLocalVaults)
+    ? (typeof window.__owLocalVaults.findByDevicePathPrefix === 'function'
+        ? window.__owLocalVaults.findByDevicePathPrefix(__owVaultFolderLink.displayPath)
+        : (function () {
+            var exact = window.__owLocalVaults.findByDevicePath(__owVaultFolderLink.normalizedPath);
+            return exact ? { vault: exact, notePath: '' } : null;
+          })())
     : null;
+  var __owExistingFolderVault = __owFolderPrefixMatch ? __owFolderPrefixMatch.vault : null;
+  var __owFolderNotePath = '';
+  if (__owFolderPrefixMatch) {
+    if (__owFolderPrefixMatch.notePath && __owVaultFolderLink.note) {
+      __owFolderNotePath = __owFolderPrefixMatch.notePath + '/' + __owVaultFolderLink.note;
+    } else {
+      __owFolderNotePath = __owFolderPrefixMatch.notePath || __owVaultFolderLink.note;
+    }
+  } else if (__owVaultFolderLink) {
+    __owFolderNotePath = __owVaultFolderLink.note;
+  }
 
   // vault-note-deeplink §3א: מפריד id (סגמנט יחיד — ids אמיתיים הם hashים בלי
   // slash) מ-note-path (רב-סגמנטי, עשוי לכלול slashים — Features/Tags וכו').
@@ -81,12 +101,14 @@ const MOBILE_SCRIPTS = [
     : (__owVaultMatch ? decodeURIComponent(__owVaultMatch[1]) : '');
   // פענוח פר-סגמנט (שומר slashים כמפרידי-נתיב, מפענח תווים מקודדים בתוך שם).
   var NOTE_PATH = __owVaultFolderLink
-    ? __owVaultFolderLink.note
+    ? __owFolderNotePath
     : ((__owVaultMatch && __owVaultMatch[2])
         ? __owVaultMatch[2].split('/').map(decodeURIComponent).join('/')
         : '');
   var __owRawNoteFromUrl = __owVaultFolderLink
-    ? __owVaultFolderLink.encodedNote
+    ? (__owFolderNotePath && window.__owDeviceFolderLink
+        ? window.__owDeviceFolderLink.encodeNotePath(__owFolderNotePath)
+        : '')
     : ((__owVaultMatch && __owVaultMatch[2]) ? __owVaultMatch[2] : '');
   var forceStarter = (__owPath === '/starter');
   // '/github/<owner>/<repo>[/<note>]' — the shareable vault URL (see
@@ -1898,7 +1920,6 @@ const MOBILE_SCRIPTS = [
           '<div class="ow-df-msg" style="display:none;font-size:13px;margin:8px 0 12px;line-height:1.5;"></div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px;">' +
             '<button class="ow-df-starter" data-ow-injected="device-folder">Choose another vault</button>' +
-            '<button class="ow-df-ro" data-ow-injected="device-folder" style="display:none;">Open read-only</button>' +
             '<button class="mod-cta ow-df-select" data-ow-injected="device-folder">Select folder</button>' +
           '</div>' +
         '</div>' +
@@ -1914,7 +1935,6 @@ const MOBILE_SCRIPTS = [
     var msgEl = container.querySelector('.ow-df-msg');
     var copyBtn = container.querySelector('.ow-df-copy');
     var selectBtn = container.querySelector('.ow-df-select');
-    var roBtn = container.querySelector('.ow-df-ro');
     var starterBtn = container.querySelector('.ow-df-starter');
 
     titleEl.textContent = link.isUnc ? 'Open network folder' : 'Open folder on this device';
@@ -1953,22 +1973,19 @@ const MOBILE_SCRIPTS = [
 
     if (!canPickFolder) {
       selectBtn.style.display = 'none';
-      roBtn.style.display = 'none';
       unsupportedEl.textContent =
         'This browser does not support opening local folders (File System Access API requires a Chromium browser such as Chrome or Edge).';
       unsupportedEl.style.display = '';
     } else {
-      if (link.isUnc) roBtn.style.display = '';
-
-      function pickWithMode(pickerMode, triggerBtn) {
+      function pickFolder() {
         msgEl.style.display = 'none';
-        var origLabel = triggerBtn.textContent;
-        triggerBtn.disabled = true;
-        triggerBtn.textContent = 'Select folder in dialog…';
+        var origLabel = selectBtn.textContent;
+        selectBtn.disabled = true;
+        selectBtn.textContent = 'Select folder in dialog…';
 
         var pickerPromise;
         try {
-          pickerPromise = window.showDirectoryPicker({ mode: pickerMode });
+          pickerPromise = window.showDirectoryPicker({ mode: 'readwrite' });
         } catch (syncErr) {
           pickerPromise = Promise.reject(syncErr);
         }
@@ -1977,13 +1994,19 @@ const MOBILE_SCRIPTS = [
           .then(function (dir) {
             var pickedName = String((dir && dir.name) || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
             var vaultName = pickedName || link.name || 'Vault';
+            var split = (window.__owDeviceFolderLink && typeof window.__owDeviceFolderLink.splitPickedVaultPath === 'function')
+              ? window.__owDeviceFolderLink.splitPickedVaultPath(link, pickedName)
+              : { devicePath: link.displayPath || link.normalizedPath, note: link.note || '' };
+            var targetNote = split.note
+              ? (window.__owDeviceFolderLink ? window.__owDeviceFolderLink.encodeNotePath(split.note) : split.note)
+              : (link.encodedNote || '');
             return owDeviceOpenPickedDir(
-              dir, vaultName, link.displayPath || link.normalizedPath, link.encodedNote, existing, pickerMode === 'read'
+              dir, vaultName, split.devicePath || link.displayPath || link.normalizedPath, targetNote, existing, false
             );
           })
           .catch(function (e) {
-            triggerBtn.disabled = false;
-            triggerBtn.textContent = origLabel;
+            selectBtn.disabled = false;
+            selectBtn.textContent = origLabel;
             if (isPickerCancel(e)) {
               showMsg(
                 link.isUnc
@@ -1993,19 +2016,11 @@ const MOBILE_SCRIPTS = [
               );
               return;
             }
-            if (pickerMode === 'readwrite') {
-              roBtn.style.display = '';
-            }
-            showMsg(
-              ((e && e.message) || String(e)) +
-                (pickerMode === 'readwrite' ? ' Try "Open read-only" if this folder does not allow write access.' : ''),
-              true
-            );
+            showMsg((e && e.message) || String(e), true);
           });
       }
 
-      selectBtn.addEventListener('click', function () { pickWithMode('readwrite', selectBtn); });
-      roBtn.addEventListener('click', function () { pickWithMode('read', roBtn); });
+      selectBtn.addEventListener('click', pickFolder);
     }
 
     function goStarter() { location.href = '/starter'; }
@@ -2026,10 +2041,18 @@ const MOBILE_SCRIPTS = [
       showDeviceFolderEntryPrompt(__owPath, location.search);
       return;
     }
-    var existing = window.__owLocalVaults.findByDevicePath(link.normalizedPath);
+    var prefixMatch = (typeof window.__owLocalVaults.findByDevicePathPrefix === 'function')
+      ? window.__owLocalVaults.findByDevicePathPrefix(link.displayPath || link.normalizedPath)
+      : null;
+    var existing = prefixMatch
+      ? prefixMatch.vault
+      : window.__owLocalVaults.findByDevicePath(link.normalizedPath);
+    var resolvedNote = (prefixMatch && prefixMatch.notePath)
+      ? (window.__owDeviceFolderLink ? window.__owDeviceFolderLink.encodeNotePath(prefixMatch.notePath) : prefixMatch.notePath)
+      : link.encodedNote;
     if (existing) {
       if (existing.storage !== 'folder') {
-        location.replace(vaultUrl(existing.id, link.encodedNote));
+        location.replace(vaultUrl(existing.id, resolvedNote));
         return;
       }
       var st = document.getElementById('ow-status');
@@ -2037,7 +2060,7 @@ const MOBILE_SCRIPTS = [
       window.__owFolderHandles.loadHandle(existing.id)
         .then(function (handle) {
           if (handle) {
-            location.replace(vaultUrl(existing.id, link.encodedNote));
+            location.replace(vaultUrl(existing.id, resolvedNote));
             return;
           }
           showDeviceFolderPrompt(link, existing);
@@ -3028,7 +3051,7 @@ const MOBILE_SCRIPTS = [
         name: 'Copy vault folder link',
         callback: function () {
           var activeFile = app.workspace && app.workspace.getActiveFile && app.workspace.getActiveFile();
-          var activeNote = (activeFile && activeFile.path) ? activeFile.path.replace(/\.md$/, '') : '';
+          var activeNote = (activeFile && activeFile.path) ? activeFile.path : '';
           var relUrl = (typeof window.__owDeviceFolderLink.buildVaultFolderUrl === 'function')
             ? window.__owDeviceFolderLink.buildVaultFolderUrl(__owV.devicePath, activeNote)
             : window.__owDeviceFolderLink.buildDeviceFolderUrl(__owV.devicePath, activeNote);
@@ -3763,8 +3786,8 @@ const MOBILE_SCRIPTS = [
         owWhenAppReady(function (app) {
           owWaitForWorkspace(app, function (app) {
             app.workspace.onLayoutReady(function () {
-              var f = app.metadataCache.getFirstLinkpathDest(NOTE_PATH.replace(/\.md$/, ''), '')
-                      || app.vault.getAbstractFileByPath(NOTE_PATH);
+              var f = app.vault.getAbstractFileByPath(NOTE_PATH)
+                      || app.metadataCache.getFirstLinkpathDest(NOTE_PATH.replace(/\.md$/, ''), '');
               if (f) app.workspace.getLeaf(false).openFile(f);
             });
           });
@@ -3789,7 +3812,7 @@ const MOBILE_SCRIPTS = [
             var file = app.workspace.getActiveFile && app.workspace.getActiveFile();
             var rawNote = '';
             if (file && file.path) {
-              var p = file.path.replace(/\.md$/, '');
+              var p = (__owV && __owV.devicePath) ? file.path : file.path.replace(/\.md$/, '');
               rawNote = p.split('/').map(encodeURIComponent).join('/');
             }
             var url = vaultUrl(VAULT_ID, rawNote);

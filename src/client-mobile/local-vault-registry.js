@@ -74,13 +74,16 @@
     return out;
   }
 
-  // Fallback mirror of device-folder-link.js's normalizeDevicePath so
-  // findByDevicePath works identically even when loaded standalone in tests
-  // without device-folder-link.js attached to window.
-  function normalizeDevicePathKey(p) {
+  function parseDevicePathParts(p) {
     if (typeof window !== 'undefined' && window.__owDeviceFolderLink &&
-        typeof window.__owDeviceFolderLink.normalizeDevicePath === 'function') {
-      return window.__owDeviceFolderLink.normalizeDevicePath(p);
+        typeof window.__owDeviceFolderLink.parseDevicePath === 'function') {
+      var parsed = window.__owDeviceFolderLink.parseDevicePath(p);
+      if (!parsed) return null;
+      return {
+        kind: parsed.kind,
+        segments: parsed.segments,
+        caseInsensitive: parsed.kind === 'windows' || parsed.kind === 'unc',
+      };
     }
     if (typeof p !== 'string') return null;
     var s = p.trim();
@@ -100,22 +103,49 @@
       var uncSegs = cleanDeviceSegments(s.replace(/^[\\/]+/, ''));
       if (!uncSegs || !uncSegs.length) return null;
       if (/^[A-Za-z]:$/.test(uncSegs[0])) {
-        var dRest = uncSegs.slice(1);
-        return (dRest.length ? (uncSegs[0] + '\\' + dRest.join('\\')) : (uncSegs[0] + '\\')).toLowerCase();
+        return {
+          kind: 'windows',
+          segments: [uncSegs[0].toUpperCase()].concat(uncSegs.slice(1)),
+          caseInsensitive: true,
+        };
       }
       if (uncSegs.length < 2 || /:/.test(uncSegs[0])) return null;
-      return ('\\\\' + uncSegs.join('\\')).toLowerCase();
+      return { kind: 'unc', segments: uncSegs, caseInsensitive: true };
     }
     var driveCand = s.replace(/^[\\/](?=[A-Za-z]:(?:[\\/]|$))/, '');
     var m = driveCand.match(/^([A-Za-z]):(?:[\\/](.*))?$/);
     if (m) {
       var wRest = cleanDeviceSegments(m[2] || '');
       if (!wRest) return null;
-      return (wRest.length ? (m[1] + ':\\' + wRest.join('\\')) : (m[1] + ':\\')).toLowerCase();
+      return {
+        kind: 'windows',
+        segments: [m[1].toUpperCase() + ':'].concat(wRest),
+        caseInsensitive: true,
+      };
     }
     var pSegs = cleanDeviceSegments(s);
     if (!pSegs || !pSegs.length) return null;
-    return '/' + pSegs.join('/');
+    return { kind: 'posix', segments: pSegs, caseInsensitive: false };
+  }
+
+  // Fallback mirror of device-folder-link.js's normalizeDevicePath so
+  // findByDevicePath works identically even when loaded standalone in tests
+  // without device-folder-link.js attached to window.
+  function normalizeDevicePathKey(p) {
+    if (typeof window !== 'undefined' && window.__owDeviceFolderLink &&
+        typeof window.__owDeviceFolderLink.normalizeDevicePath === 'function') {
+      return window.__owDeviceFolderLink.normalizeDevicePath(p);
+    }
+    var parts = parseDevicePathParts(p);
+    if (!parts) return null;
+    if (parts.kind === 'unc') {
+      return ('\\\\' + parts.segments.join('\\')).toLowerCase();
+    }
+    if (parts.kind === 'windows') {
+      var rest = parts.segments.slice(1);
+      return (rest.length ? (parts.segments[0] + '\\' + rest.join('\\')) : (parts.segments[0] + '\\')).toLowerCase();
+    }
+    return '/' + parts.segments.join('/');
   }
 
   function normalizeOneDriveKey(val) {
@@ -244,6 +274,46 @@
         }
       }
       return fallback;
+    },
+    // findByDevicePathPrefix(devicePath) — resolves a full file or folder path
+    // (e.g. `\\server\share\docs\project\note.md`) against the longest matching
+    // registered vault `devicePath` (e.g. `\\server\share\docs`), returning
+    // `{ vault, notePath }` where `notePath` is the relative remainder
+    // (`'project/note.md'`, or `''` on an exact vault-root match).
+    findByDevicePathPrefix: function (devicePath) {
+      var target = parseDevicePathParts(devicePath);
+      if (!target) return null;
+      var entries = this.list();
+      var best = null;
+      var bestLen = -1;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry.devicePath) continue;
+        var base = parseDevicePathParts(entry.devicePath);
+        if (!base || base.kind !== target.kind) continue;
+        if (base.segments.length > target.segments.length) continue;
+        var matched = true;
+        for (var j = 0; j < base.segments.length; j++) {
+          var a = base.segments[j];
+          var b = target.segments[j];
+          if (target.caseInsensitive) {
+            if (a.toLowerCase() !== b.toLowerCase()) { matched = false; break; }
+          } else {
+            if (a !== b) { matched = false; break; }
+          }
+        }
+        if (!matched) continue;
+        if (base.segments.length > bestLen ||
+            (base.segments.length === bestLen && entry.storage === 'folder' && (!best || best.storage !== 'folder'))) {
+          best = entry;
+          bestLen = base.segments.length;
+        }
+      }
+      if (!best) return null;
+      return {
+        vault: best,
+        notePath: target.segments.slice(bestLen).join('/'),
+      };
     },
     setOneDriveMeta: function (id, meta) {
       var map = load();

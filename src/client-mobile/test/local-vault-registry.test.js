@@ -190,6 +190,57 @@ test('findByDevicePath() prefers folder-backed entries over non-folder entries',
   assert.equal(found.storage, 'folder');
 });
 
+test('findByDevicePathPrefix() resolves deep document paths to the longest matching vault and relative notePath', () => {
+  const registry = freshRegistry();
+  const rootUnc = registry.create('Docs', {
+    type: 'folder',
+    devicePath: '\\\\fileserver\\common\\docs',
+  });
+  const nestedUnc = registry.create('Project', {
+    type: 'folder',
+    devicePath: '\\\\fileserver\\common\\docs\\project-alpha',
+  });
+  const winVault = registry.create('TestVault', {
+    type: 'folder',
+    devicePath: 'C:\\Users\\alice\\Downloads\\testvault',
+  });
+  const posixVault = registry.create('MacVault', {
+    type: 'folder',
+    devicePath: '/Users/alice/Vault',
+  });
+
+  // Exact vault root match -> empty notePath
+  const exact = registry.findByDevicePathPrefix('\\\\FILESERVER\\common\\docs');
+  assert.equal(exact.vault.id, rootUnc.id);
+  assert.equal(exact.notePath, '');
+
+  // Deep document inside rootUnc (not under nestedUnc)
+  const inRoot = registry.findByDevicePathPrefix('\\\\fileserver\\common\\docs\\guides\\Intro.md');
+  assert.equal(inRoot.vault.id, rootUnc.id);
+  assert.equal(inRoot.notePath, 'guides/Intro.md');
+
+  // Longest prefix wins when nested vault is also registered
+  const inNested = registry.findByDevicePathPrefix(
+    '\\\\FILESERVER\\Common\\Docs\\Project-Alpha\\stage-1\\notes\\edges.md'
+  );
+  assert.equal(inNested.vault.id, nestedUnc.id);
+  assert.equal(inNested.notePath, 'stage-1/notes/edges.md');
+
+  // Segment-boundary safety: \\fileserver\common\docs2 must NOT match \\fileserver\common\docs
+  assert.equal(registry.findByDevicePathPrefix('\\\\fileserver\\common\\docs2\\edges.md'), null);
+
+  // Windows path: case-insensitive prefix match, preserves original casing in notePath
+  const inWin = registry.findByDevicePathPrefix('c:\\users\\ALICE\\downloads\\testvault\\Notes\\My File.md');
+  assert.equal(inWin.vault.id, winVault.id);
+  assert.equal(inWin.notePath, 'Notes/My File.md');
+
+  // POSIX path: case-sensitive
+  const inPosix = registry.findByDevicePathPrefix('/Users/alice/Vault/Notes/Welcome.md');
+  assert.equal(inPosix.vault.id, posixVault.id);
+  assert.equal(inPosix.notePath, 'Notes/Welcome.md');
+  assert.equal(registry.findByDevicePathPrefix('/users/alice/vault/Notes/Welcome.md'), null);
+});
+
 // ── onedriveUrl, onedriveKey, setOneDriveMeta, findByOneDrive ───────────────
 
 test('create() persists optional onedriveUrl/onedriveKey and omits them when absent', () => {
